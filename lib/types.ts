@@ -144,6 +144,7 @@ export interface Booking {
   notes: string;
   checkedInAt?: Date | string | null;
   checkedOutAt?: Date | string | null;
+  createdAt?: Date | string | null;
 }
 
 export interface StayAmendment {
@@ -169,6 +170,14 @@ export interface OrganizationDocument {
   mimeType: string;
   size: string;
   uploadedAt: string;
+  /** Паспорт сотрудника; null — документ самой организации. */
+  employeeId?: string | null;
+}
+
+export interface OrganizationEmployee {
+  id: string;
+  fullName: string;
+  note: string;
 }
 
 export interface Organization {
@@ -182,6 +191,7 @@ export interface Organization {
   skipWeeklyCleaning: boolean;
   totalSpent: number;
   documents: OrganizationDocument[];
+  employees: OrganizationEmployee[];
   createdAt?: string;
 }
 

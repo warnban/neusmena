@@ -3,6 +3,7 @@ import { ensurePaymentMethods } from "@/lib/ensure-payment-methods";
 import {
   buildDailyCloseReport,
   storedReportFromDb,
+  type DailyDebtorLine,
   type DailyPmBreakdown,
 } from "@/lib/daily-report";
 import { parseMskDateKey } from "@/lib/msk-time";
@@ -79,6 +80,7 @@ export async function closeDailyReport(
       expensesTotal: preview.expensesTotal,
       encashmentTotal: preview.encashmentTotal,
       byPayment: preview.byPayment as DailyPmBreakdown[],
+      debtors: preview.debtors as DailyDebtorLine[],
       closedByUserId: closedByUserId ?? null,
     },
   });

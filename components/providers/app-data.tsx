@@ -145,6 +145,7 @@ export function AppDataProvider({
     setOrganizations(
       (data.organizations as Organization[]).map((o) => ({
         ...o,
+        employees: o.employees ?? [],
         documents: (o.documents ?? []).map((d) => ({
           ...d,
           filePath: fileServeUrl(d.filePath ?? ""),
@@ -181,6 +182,7 @@ export function AppDataProvider({
         checkOut: new Date(b.checkOut),
         checkedInAt: b.checkedInAt ? new Date(b.checkedInAt as string) : null,
         checkedOutAt: b.checkedOutAt ? new Date(b.checkedOutAt as string) : null,
+        createdAt: b.createdAt ? new Date(b.createdAt as string) : null,
       }))
     );
     setTransactions(

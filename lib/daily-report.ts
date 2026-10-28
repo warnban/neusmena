@@ -13,6 +13,7 @@ import {
 } from "@/lib/finance";
 import { mskDateKey, parseMskDateKey, fmtMskDateTime } from "@/lib/msk-time";
 import { txCategoryLabel } from "@/lib/tx-categories";
+import { filterPaymentDueBookings, paymentDueInfo } from "@/lib/booking-payment-due";
 
 const ACCOMMODATION = "accommodation";
 const MS_DAY = 86_400_000;
@@ -85,6 +86,40 @@ export function foreignerMovesForDay(
   return { arrivals, departures };
 }
 
+export type DailyDebtorLine = {
+  bookingId: string;
+  place: string;
+  name: string;
+  debt: number;
+  nights: number;
+};
+
+/** Гости, которые на этот день не оплатили наступившие сутки — те же, что «Ожидается оплата сегодня» на дашборде. */
+export function debtorsForDay(
+  bookings: Booking[],
+  rooms: Pick<Room, "id" | "number">[],
+  beds: Pick<Bed, "id" | "label">[],
+  transactions: Transaction[],
+  dateKey: string
+): DailyDebtorLine[] {
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const bedById = new Map(beds.map((b) => [b.id, b]));
+  return filterPaymentDueBookings(bookings, dateKey, transactions)
+    .map((b) => {
+      const { debt, debtNights } = paymentDueInfo(b, dateKey, transactions);
+      const roomNumber = roomById.get(b.roomId)?.number ?? "";
+      const bedLabel = b.bedId ? bedById.get(b.bedId)?.label ?? "" : "";
+      return {
+        bookingId: b.id,
+        place: bedLabel ? formatDormPlaceLabel(roomNumber, bedLabel) : roomNumber || "—",
+        name: b.guestName,
+        debt,
+        nights: debtNights,
+      };
+    })
+    .sort((a, b) => a.place.localeCompare(b.place, "ru", { numeric: true }));
+}
+
 export type DailyReportData = {
   occupancy: number;
   occupied: number;
@@ -100,6 +135,7 @@ export type DailyReportData = {
   cashClosing: number;
   byPayment: DailyPmBreakdown[];
   expenseLines: DailyExpenseLine[];
+  debtors: DailyDebtorLine[];
   dayAdminName: string;
   nightAdminName: string;
 };
@@ -207,6 +243,7 @@ export function buildDailyCloseReport(
     cashClosing,
     byPayment,
     expenseLines,
+    debtors: debtorsForDay(bookings, rooms, beds, transactions, dateKey),
     dayAdminName: shift?.dayAdminName ?? "",
     nightAdminName: shift?.nightAdminName ?? "",
   };
@@ -227,6 +264,8 @@ export type StoredDailyReport = {
   encashmentTotal: number;
   expenseOnlyTotal: number;
   byPayment: DailyPmBreakdown[];
+  /** Нет у отчётов, закрытых до появления раздела. */
+  debtors?: DailyDebtorLine[];
   closedAt: string;
 };
 
@@ -244,9 +283,11 @@ export function storedReportFromDb(row: {
   expensesTotal: number;
   encashmentTotal: number;
   byPayment: unknown;
+  debtors?: unknown;
   closedAt: Date;
 }): StoredDailyReport {
   const byPayment = Array.isArray(row.byPayment) ? (row.byPayment as DailyPmBreakdown[]) : [];
+  const debtors = Array.isArray(row.debtors) ? (row.debtors as DailyDebtorLine[]) : undefined;
   const expenseOnlyTotal = row.expensesTotal - row.encashmentTotal;
   return {
     id: row.id,
@@ -263,6 +304,7 @@ export function storedReportFromDb(row: {
     encashmentTotal: row.encashmentTotal,
     expenseOnlyTotal,
     byPayment,
+    debtors,
     closedAt: row.closedAt.toISOString(),
   };
 }
@@ -284,6 +326,7 @@ export function formatDailyReportText(
     encashmentTotal?: number;
     expenseOnlyTotal?: number;
     expenseLines?: DailyExpenseLine[];
+    debtors?: DailyDebtorLine[];
     foreigners?: DailyForeignerMoves;
   },
   paymentLabels: Record<string, string>,
@@ -325,6 +368,13 @@ export function formatDailyReportText(
     lines.push(detail);
   }
   lines.push("", `Итого денег в кассе: ${money(report.cashClosing)}`);
+  if (report.debtors) {
+    const total = report.debtors.reduce((s, d) => s + d.debt, 0);
+    lines.push("", report.debtors.length ? `Должники (${money(total)}):` : "Должники: нет");
+    for (const d of report.debtors) {
+      lines.push(`${d.place} — ${d.name}: ${money(d.debt)}${d.nights > 0 ? ` (${d.nights} сут.)` : ""}`);
+    }
+  }
   if (report.foreigners) {
     const section = (title: string, rows: DailyGuestMoveLine[]) => {
       lines.push("", rows.length ? `${title}:` : `${title}: нет`);
@@ -355,5 +405,6 @@ export function reportDataToStored(
     encashmentTotal: data.encashmentTotal,
     expenseOnlyTotal: data.expenseOnlyTotal,
     byPayment: data.byPayment,
+    debtors: data.debtors,
   };
 }

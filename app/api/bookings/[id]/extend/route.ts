@@ -30,12 +30,28 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const body = await req.json();
-    const checkInKey = mskDateKey(booking.checkIn);
+    const prevCheckInKey = mskDateKey(booking.checkIn);
     const prevCheckOutKey = mskDateKey(booking.checkOut);
-    let newCheckOutKey: string;
+    const notCheckedIn = booking.status === "new" || booking.status === "confirmed";
 
+    const requestedCheckIn = body.checkIn ? String(body.checkIn).slice(0, 10) : prevCheckInKey;
+    if (requestedCheckIn !== prevCheckInKey && !notCheckedIn) {
+      return NextResponse.json({ error: "Дату заезда можно изменить только до заселения" }, { status: 400 });
+    }
+    if (requestedCheckIn !== prevCheckInKey && requestedCheckIn < mskDateKey()) {
+      return NextResponse.json({ error: "Дата заезда не может быть в прошлом" }, { status: 400 });
+    }
+    const checkInKey = requestedCheckIn;
+    const checkInChanged = checkInKey !== prevCheckInKey;
+
+    let newCheckOutKey: string;
     if (body.checkOut) {
       newCheckOutKey = String(body.checkOut).slice(0, 10);
+    } else if (checkInChanged && !body.days) {
+      // Перенос заезда без новой даты выезда — сохраняем количество ночей.
+      const base = parseMskDateKey(checkInKey);
+      base.setUTCDate(base.getUTCDate() + mskNightDiff(prevCheckInKey, prevCheckOutKey));
+      newCheckOutKey = base.toISOString().slice(0, 10);
     } else {
       const days = Math.round(Number(body.days) || 0);
       if (!days) {
@@ -52,12 +68,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: "Дата выезда должна быть позже даты заезда" }, { status: 400 });
     }
 
-    if (newCheckOutKey === prevCheckOutKey) {
-      return NextResponse.json({ error: "Выберите другую дату выезда" }, { status: 400 });
+    if (newCheckOutKey === prevCheckOutKey && !checkInChanged) {
+      return NextResponse.json(
+        { error: notCheckedIn ? "Выберите другие даты" : "Выберите другую дату выезда" },
+        { status: 400 }
+      );
     }
 
-    // Проверка коллизий: продление не должно перекрыть последующую бронь этого же номера/койки.
-    if (newCheckOutKey > prevCheckOutKey) {
+    // Перенос заезда проверяет весь новый период, продление — только добавленные ночи.
+    const needsPlaceCheck = checkInChanged || newCheckOutKey > prevCheckOutKey;
+    if (needsPlaceCheck) {
       const conflict = await hasBookingDateOverlap({
         hotelId: booking.hotelId,
         checkIn: checkInKey,
@@ -73,7 +93,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             id: { not: booking.id },
             status: { in: ["new", "confirmed"] },
             checkIn: { lt: parseMskDateKey(newCheckOutKey) },
-            checkOut: { gt: parseMskDateKey(prevCheckOutKey) },
+            checkOut: { gt: parseMskDateKey(checkInChanged ? checkInKey : prevCheckOutKey) },
             ...(booking.bedId ? { bedId: booking.bedId } : { bedId: null, roomId: booking.roomId }),
           },
           orderBy: { checkIn: "asc" },
@@ -93,11 +113,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       }
     }
 
+    const newCheckIn = parseMskDateKey(checkInKey);
     const newCheckOut = parseMskDateKey(newCheckOutKey);
     const extendTx = await prisma.transaction.findMany({
       where: { bookingId: booking.id, category: "accommodation", cancelledAt: null },
     });
-    const nightDelta = mskNightDiff(booking.checkIn, newCheckOutKey) - mskNightDiff(booking.checkIn, prevCheckOutKey);
+    const prevNights = mskNightDiff(prevCheckInKey, prevCheckOutKey);
+    const nightDelta = mskNightDiff(checkInKey, newCheckOutKey) - prevNights;
     const extendTariff = unpaidNightTariff({
       amount: booking.amount,
       paid: booking.paid,
@@ -109,7 +131,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const amountDelta = newAmount - booking.amount;
 
     const saved = await prisma.$transaction(async (tx) => {
-      if (newCheckOutKey > prevCheckOutKey) {
+      if (needsPlaceCheck) {
         await assertPlaceFreeInTx(tx, {
           hotelId: booking.hotelId,
           roomId: booking.roomId,
@@ -122,22 +144,26 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const updated = await tx.booking.update({
         where: { id: booking.id },
         data: {
+          checkIn: newCheckIn,
           checkOut: newCheckOut,
           amount: newAmount,
         },
       });
-      const stayAmendment = await tx.stayAmendment.create({
-        data: {
-          bookingId: booking.id,
-          prevCheckOut: booking.checkOut,
-          prevAmount: booking.amount,
-          prevNights: mskNightDiff(booking.checkIn, prevCheckOutKey),
-          newCheckOut,
-          newAmount,
-          nightDelta,
-          amountDelta,
-        },
-      });
+      // Доп. соглашение — только к уже подписанному при заселении договору.
+      const stayAmendment = notCheckedIn
+        ? null
+        : await tx.stayAmendment.create({
+            data: {
+              bookingId: booking.id,
+              prevCheckOut: booking.checkOut,
+              prevAmount: booking.amount,
+              prevNights,
+              newCheckOut,
+              newAmount,
+              nightDelta,
+              amountDelta,
+            },
+          });
       return { updated, stayAmendment };
     }).catch((e) => {
       if (e instanceof PlaceTakenError) return null;
@@ -152,10 +178,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       ok: true,
       booking: updated,
       stayAmendment,
+      previousCheckIn: booking.checkIn.toISOString(),
       previousCheckOut: booking.checkOut.toISOString(),
       previousCheckOutKey: prevCheckOutKey,
       previousAmount: booking.amount,
-      previousNights: mskNightDiff(booking.checkIn, prevCheckOutKey),
+      previousNights: prevNights,
       nightDelta,
       amountDelta,
       extended: newCheckOutKey > prevCheckOutKey,

@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
 import { RoomFormModal } from "@/components/modals/room-form-modal";
+import { RoomResidentsModal } from "@/components/modals/room-residents-modal";
 import { useApp } from "@/components/providers/app-data";
 import { money } from "@/lib/format";
 import { DORM_GENDER_LABELS, ROOM_KIND_LABELS, ROOM_STATUS } from "@/lib/constants";
@@ -37,6 +38,9 @@ export default function RoomsPage() {
   const [kindF, setKindF] = useState("all");
   const [showForm, setShowForm] = useState(false);
   const [editRoom, setEditRoom] = useState<Room | null>(null);
+  const [residentsRoomId, setResidentsRoomId] = useState<string | null>(null);
+  const residentsRoom = residentsRoomId ? rooms.find((r) => r.id === residentsRoomId) ?? null : null;
+  const setResidentsRoom = (room: Room | null) => setResidentsRoomId(room?.id ?? null);
 
   const canWrite = session?.role === "owner" || session?.role === "manager" || session?.role === "admin";
 
@@ -174,8 +178,8 @@ export default function RoomsPage() {
                     return (
                       <article
                         key={room.id}
-                        onClick={() => canWrite && (setEditRoom(room), setShowForm(true))}
-                        className={`flex flex-col bg-card rounded-lg border border-border overflow-hidden transition-shadow ${canWrite ? "cursor-pointer hover:shadow-md hover:border-muted-foreground/25" : ""}`}
+                        onClick={() => setResidentsRoom(room)}
+                        className="flex flex-col bg-card rounded-lg border border-border overflow-hidden transition-shadow cursor-pointer hover:shadow-md hover:border-muted-foreground/25"
                       >
                         {/* Шапка */}
                         <div className="flex items-start gap-2 px-2.5 pt-2.5 pb-2 border-b border-border/60">
@@ -260,6 +264,14 @@ export default function RoomsPage() {
           </div>
         )}
       </div>
+
+      {residentsRoom && (
+        <RoomResidentsModal
+          room={residentsRoom}
+          onClose={() => setResidentsRoom(null)}
+          onEdit={canWrite ? () => { setEditRoom(residentsRoom); setResidentsRoom(null); setShowForm(true); } : undefined}
+        />
+      )}
 
       {showForm && (
         <RoomFormModal

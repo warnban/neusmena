@@ -39,6 +39,14 @@ export async function POST(
     return NextResponse.json({ error: "Выберите файл" }, { status: 400 });
   }
 
+  const employeeId = String(formData.get("employeeId") ?? "").trim() || null;
+  if (employeeId) {
+    const employee = await prisma.organizationEmployee.findFirst({
+      where: { id: employeeId, organizationId: org.id },
+    });
+    if (!employee) return NextResponse.json({ error: "Сотрудник не найден" }, { status: 404 });
+  }
+
   const defaultTitle = String(formData.get("name") ?? "").trim();
   const titlesRaw = formData.get("names");
   let titles: string[] = [];
@@ -74,6 +82,7 @@ export async function POST(
     const doc = await prisma.organizationDocument.create({
       data: {
         organizationId: org.id,
+        employeeId,
         name: title,
         filePath,
         mimeType: file.type || guessContentType(safeName),

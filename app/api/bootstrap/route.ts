@@ -65,7 +65,10 @@ export async function GET() {
     }),
     prisma.organization.findMany({
       where: { seatId },
-      include: { documents: { orderBy: { uploadedAt: "desc" } } },
+      include: {
+        documents: { orderBy: { uploadedAt: "desc" } },
+        employees: { orderBy: { fullName: "asc" } },
+      },
       orderBy: { name: "asc" },
     }),
     prisma.organizationStay.findMany({

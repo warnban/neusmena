@@ -260,10 +260,7 @@ export function isPaymentDueToday(booking: Booking, dateKey = mskDateKey(), tran
   if (today < checkIn) return false;
   if (checkOutKey <= dateKey) return false;
 
-  const totalNights = bookingStayNights(booking);
   const consumed = nightsDueThrough(booking, dateKey);
-  if (consumed >= totalNights) return false;
-
   const effectivePaid = accommodationPaidTotal(booking, transactions);
   return prepaidNights(booking, effectivePaid, transactions) < consumed;
 }

@@ -10,6 +10,7 @@ import { TableSkeleton } from "@/components/ui/primitives";
 import { useApp } from "@/components/providers/app-data";
 import { Modal } from "@/components/ui/modal";
 import { OrganizationFormModal } from "@/components/organizations/organization-form-modal";
+import { OrganizationEmployeesCard } from "@/components/organizations/organization-employees-card";
 import { PaymentHistoryList } from "@/components/payments/payment-history-list";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/select";
@@ -88,6 +89,11 @@ export default function OrganizationsPage() {
   const activeStay = useMemo(
     () => orgStays.find((s) => s.status === "active") ?? null,
     [orgStays]
+  );
+
+  const orgDocuments = useMemo(
+    () => (selected ? selected.documents.filter((d) => !d.employeeId) : []),
+    [selected]
   );
 
   const orgPayments = useMemo(() => {
@@ -616,12 +622,18 @@ export default function OrganizationsPage() {
                 <PaymentHistoryList transactions={orgPayments} pmConfig={pmConfig} emptyText="Платежей пока нет" className="max-h-[320px] overflow-y-auto custom-scrollbar" />
               </div>
 
+              <OrganizationEmployeesCard
+                org={selected}
+                onPreview={(doc) => setDocPreview({ name: doc.name, filePath: doc.filePath })}
+                onChanged={refresh}
+              />
+
               <div className="bg-card rounded-xl overflow-hidden border border-border">
                 <div className="px-4 py-3 flex items-center justify-between bg-muted border-b border-border">
                   <div className="flex items-center gap-2">
                     <FileText size={13} className="text-muted-foreground" />
                     <h3 className="text-[13px] font-bold">Документы</h3>
-                    <span className="text-[11px] text-muted-foreground">{selected.documents.length}</span>
+                    <span className="text-[11px] text-muted-foreground">{orgDocuments.length}</span>
                   </div>
                   <label className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-lg text-primary border border-primary/30 hover:bg-accent cursor-pointer">
                     <Upload size={12} /> {uploadBusy ? "Загрузка…" : "Загрузить"}
@@ -639,11 +651,11 @@ export default function OrganizationsPage() {
                     />
                   </label>
                 </div>
-                {selected.documents.length === 0 ? (
+                {orgDocuments.length === 0 ? (
                   <p className="text-[12px] text-muted-foreground text-center py-6">Нет документов</p>
                 ) : (
                   <div className="divide-y divide-border/40">
-                    {selected.documents.map((doc) => (
+                    {orgDocuments.map((doc) => (
                       <div key={doc.id} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
                         <FileText size={16} className="text-primary flex-shrink-0" />
                         <div className="flex-1 min-w-0">

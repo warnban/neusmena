@@ -3,12 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   X, Phone, Mail, Star, UserCheck, LogOut,
-  FileText, Edit2, CalendarClock, ArrowRightLeft,
+  FileText, CalendarClock, ArrowRightLeft, Trash2,
 } from "lucide-react";
 import { useApp } from "@/components/providers/app-data";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Modal } from "@/components/ui/modal";
-import { Icon } from "@/components/icon";
 import { money, fmtDate, inits } from "@/lib/format";
 import { BOOKING_ST } from "@/lib/constants";
 import { sourceStyle } from "@/lib/booking-sources";
@@ -18,7 +17,7 @@ import { CheckInModal } from "@/components/modals/check-in-modal";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/select";
 import { BookingPaymentForm } from "@/components/bookings/booking-payment-form";
-import { mskDateKey, mskDayAfter, mskNightDiff } from "@/lib/msk-time";
+import { mskAddDays, mskDateKey, mskDayAfter, mskNightDiff } from "@/lib/msk-time";
 import { PaymentHistoryList } from "@/components/payments/payment-history-list";
 import { GuestFlagBadges, GuestFlagWarning } from "@/components/guests/guest-flags";
 import { filterBookingTransactions, filterGuestTransactions } from "@/lib/guest-payments";
@@ -37,12 +36,13 @@ export function BookingModal({
   initialTab?: "details" | "payment" | "history";
   openStayChange?: boolean;
 }) {
-  const { rooms, beds, guests, bookings, transactions, pmConfig, refresh, getCategoryLabel, sourceConfig } = useApp();
+  const { rooms, beds, guests, bookings, transactions, pmConfig, refresh, getCategoryLabel, sourceConfig, canManageSettings } = useApp();
   const live = useMemo(() => bookings.find((b) => b.id === booking.id) ?? booking, [bookings, booking]);
 
   const [tab, setTab] = useState<"details" | "payment" | "history">(initialTab);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [stayChangeOpen, setStayChangeOpen] = useState(openStayChange);
+  const [stayCheckIn, setStayCheckIn] = useState("");
   const [stayCheckOut, setStayCheckOut] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -79,15 +79,39 @@ export function BookingModal({
   }, [openStayChange]);
 
   useEffect(() => {
+    setStayCheckIn(mskDateKey(live.checkIn));
     setStayCheckOut(mskDateKey(live.checkOut));
-  }, [live.checkOut]);
+  }, [live.checkIn, live.checkOut]);
 
-  async function call(url: string, body?: object) {
+  const notCheckedIn = live.status === "new" || live.status === "confirmed";
+
+  /** Перенос заезда сдвигает выезд на то же число ночей — обычно гость просто переносит поездку. */
+  function changeStayCheckIn(key: string) {
+    if (!key) return;
+    setStayCheckIn(key);
+    setStayCheckOut(mskAddDays(key, mskNightDiff(stayCheckIn || mskDateKey(live.checkIn), stayCheckOut || mskDateKey(live.checkOut))));
+  }
+
+  function openDatesEditor() {
+    setTab("details");
+    setActionError("");
+    setStayInfo("");
+    setStayCheckIn(mskDateKey(live.checkIn));
+    setStayCheckOut(mskDateKey(live.checkOut));
+    setStayChangeOpen((v) => !v);
+  }
+
+  async function deleteBooking() {
+    if (!window.confirm(`Удалить бронь ${live.guestName} без возможности восстановления?`)) return;
+    if (await call(`/api/bookings/${live.id}`, undefined, "DELETE")) onClose();
+  }
+
+  async function call(url: string, body?: object, method: "POST" | "DELETE" = "POST") {
     setBusy(true);
     setActionError("");
     try {
       const res = await fetch(url, {
-        method: "POST",
+        method,
         headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
@@ -124,8 +148,9 @@ export function BookingModal({
 
   async function submitStayChange() {
     if (!stayCheckOut) return;
-    if (stayCheckOut === mskDateKey(live.checkOut)) {
-      setActionError("Выберите другую дату выезда");
+    const checkInChanged = notCheckedIn && stayCheckIn !== mskDateKey(live.checkIn);
+    if (stayCheckOut === mskDateKey(live.checkOut) && !checkInChanged) {
+      setActionError(notCheckedIn ? "Выберите другие даты" : "Выберите другую дату выезда");
       return;
     }
     setBusy(true);
@@ -136,7 +161,7 @@ export function BookingModal({
       const res = await fetch(`/api/bookings/${live.id}/extend`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ checkOut: stayCheckOut }),
+        body: JSON.stringify(notCheckedIn ? { checkIn: stayCheckIn, checkOut: stayCheckOut } : { checkOut: stayCheckOut }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -145,6 +170,14 @@ export function BookingModal({
         return;
       }
       setStayChangeOpen(false);
+      if (!data.stayAmendment) {
+        const delta = Number(data.amountDelta ?? 0);
+        setStayInfo(
+          `Даты брони изменены${delta ? ` · стоимость ${delta > 0 ? "+" : "−"}${money(Math.abs(delta))}` : ""}`
+        );
+        await refresh();
+        return;
+      }
       setAmendmentPrint({
         previous: {
           checkOut: data.previousCheckOut ?? live.checkOut,
@@ -162,7 +195,11 @@ export function BookingModal({
     }
   }
 
-  const minStayCheckOut = useMemo(() => mskDayAfter(mskDateKey(live.checkIn)), [live.checkIn]);
+  const minStayCheckOut = useMemo(
+    () => mskDayAfter(notCheckedIn && stayCheckIn ? stayCheckIn : mskDateKey(live.checkIn)),
+    [live.checkIn, notCheckedIn, stayCheckIn]
+  );
+  const editNights = stayCheckIn && stayCheckOut && stayCheckOut > stayCheckIn ? mskNightDiff(stayCheckIn, stayCheckOut) : 0;
 
   const TabBtn = ({ id, label }: { id: typeof tab; label: string }) => (
     <button
@@ -267,17 +304,37 @@ export function BookingModal({
                 ) : (
                   <div className="text-[12px] text-muted-foreground">Статус: <strong className="text-foreground">{BOOKING_ST[live.status]?.label}</strong></div>
                 )}
-                {stayChangeOpen && (live.status === "checkedin" || live.status === "confirmed") && (
+                {stayInfo && !stayChangeOpen && (
+                  <p className="text-[12px] text-success font-semibold">{stayInfo}</p>
+                )}
+                {stayChangeOpen && (live.status === "checkedin" || notCheckedIn) && (
                   <div className="rounded-xl border border-primary/30 bg-accent/50 p-4 space-y-3">
-                    <p className="text-[12px] font-bold text-foreground flex items-center gap-1.5"><CalendarClock size={14} /> Изменение срока проживания</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Можно сократить или продлить проживание — стоимость пересчитается автоматически. После сохранения будет предложено распечатать дополнительное соглашение к договору.
+                    <p className="text-[12px] font-bold text-foreground flex items-center gap-1.5">
+                      <CalendarClock size={14} /> {notCheckedIn ? "Изменение дат брони" : "Изменение срока проживания"}
                     </p>
-                    <div>
-                      <label className="text-[10px] font-bold text-muted-foreground block mb-1">Дата выезда</label>
-                      <DatePicker value={stayCheckOut} onChange={setStayCheckOut} mode="iso" min={minStayCheckOut} className="[&_button]:px-2 [&_button]:py-1.5 [&_button]:text-[11px]" />
+                    <p className="text-[11px] text-muted-foreground">
+                      {notCheckedIn
+                        ? "Перенесите заезд и выезд. Внесённые оплаты останутся за бронью, стоимость пересчитается только если изменится количество ночей."
+                        : "Можно сократить или продлить проживание — стоимость пересчитается автоматически. После сохранения будет предложено распечатать дополнительное соглашение к договору."}
+                    </p>
+                    <div className={notCheckedIn ? "grid grid-cols-2 gap-2" : ""}>
+                      {notCheckedIn && (
+                        <div>
+                          <label className="text-[10px] font-bold text-muted-foreground block mb-1">Дата заезда</label>
+                          <DatePicker value={stayCheckIn} onChange={changeStayCheckIn} mode="iso" min={mskDateKey()} className="[&_button]:px-2 [&_button]:py-1.5 [&_button]:text-[11px]" />
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-[10px] font-bold text-muted-foreground block mb-1">Дата выезда</label>
+                        <DatePicker value={stayCheckOut} onChange={setStayCheckOut} mode="iso" min={minStayCheckOut} className="[&_button]:px-2 [&_button]:py-1.5 [&_button]:text-[11px]" />
+                      </div>
                     </div>
-                    {live.paid > 0 && stayCheckOut && stayCheckOut < mskDateKey(live.checkOut) && (
+                    {notCheckedIn && editNights > 0 && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {editNights} {editNights === nights ? "ночей — как было" : `ночей вместо ${nights}`}
+                      </p>
+                    )}
+                    {live.paid > 0 && stayCheckOut && (notCheckedIn ? editNights > 0 && editNights < nights : stayCheckOut < mskDateKey(live.checkOut)) && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-300">
                         При сокращении срока переплату можно оформить через «Возврат» на дашборде.
                       </p>
@@ -334,6 +391,9 @@ export function BookingModal({
         </div>
 
         <div className="px-6 py-3.5 flex flex-wrap items-center gap-2 border-t border-border bg-muted/40 rounded-b-2xl">
+          {actionError && !stayChangeOpen && (
+            <p className="basis-full text-[12px] text-destructive font-semibold">{actionError}</p>
+          )}
           {live.status !== "checkedin" && live.status !== "checkedout" && live.status !== "cancelled" && (
             <button onClick={() => setCheckInOpen(true)} disabled={busy} className="flex items-center gap-1.5 px-3.5 py-2 text-white text-[12px] font-bold rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50" style={{ background: "hsl(var(--success))" }}>
               <UserCheck size={13} /> Заселить
@@ -348,12 +408,21 @@ export function BookingModal({
               <ArrowRightLeft size={13} /> {live.status === "checkedin" ? "Переселить" : "Сменить место"}
             </button>
           )}
+          {notCheckedIn && (
+            <button
+              onClick={openDatesEditor}
+              disabled={busy}
+              className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-bold rounded-lg border border-primary text-primary hover:bg-accent disabled:opacity-50"
+            >
+              <CalendarClock size={13} /> Изменить даты
+            </button>
+          )}
           {live.status === "checkedin" && (
             <>
               <button onClick={() => call(`/api/bookings/${live.id}/checkout`)} disabled={busy} className="flex items-center gap-1.5 px-3.5 py-2 text-white text-[12px] font-bold rounded-lg shadow-sm hover:opacity-90 disabled:opacity-50" style={{ background: "hsl(var(--primary))" }}>
                 <LogOut size={13} /> Выселить
               </button>
-              <button onClick={() => setStayChangeOpen((v) => !v)} className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-bold rounded-lg border border-primary text-primary hover:bg-accent">
+              <button onClick={openDatesEditor} className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-bold rounded-lg border border-primary text-primary hover:bg-accent">
                 <CalendarClock size={13} /> Срок проживания
               </button>
             </>
@@ -373,8 +442,17 @@ export function BookingModal({
             </button>
           )}
           <div className="ml-auto flex gap-2">
+            {canManageSettings && live.status !== "checkedin" && (
+              <button
+                onClick={deleteBooking}
+                disabled={busy}
+                title={live.paid > 0 ? "Сначала отмените оплаты во вкладке «История»" : undefined}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-semibold rounded-lg text-destructive hover:bg-destructive/10 disabled:opacity-50"
+              >
+                <Trash2 size={12} /> Удалить
+              </button>
+            )}
             <button className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-bold rounded-lg bg-muted text-muted-foreground hover:text-foreground"><FileText size={12} /> PDF</button>
-            <button className="flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-bold rounded-lg bg-muted text-muted-foreground hover:text-foreground"><Edit2 size={12} /> Изменить</button>
           </div>
         </div>
     </Modal>

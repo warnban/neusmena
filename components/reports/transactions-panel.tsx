@@ -88,6 +88,8 @@ export function TransactionsPanel({
   canCancelTransactions,
   onRefresh,
   preset,
+  focusTxId,
+  onFocused,
 }: {
   transactions: Transaction[];
   hotels: Hotel[];
@@ -98,9 +100,15 @@ export function TransactionsPanel({
   canCancelTransactions?: boolean;
   onRefresh: () => Promise<void>;
   preset?: Partial<TxFilterState> | null;
+  /** Найти транзакцию в списке, прокрутить к ней и коротко подсветить. */
+  focusTxId?: string | null;
+  onFocused?: () => void;
 }) {
   const [filter, setFilter] = useState<TxFilterState>(DEFAULT_TX_FILTER);
   const [txPage, setTxPage] = useState(1);
+  const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  const [scrollToId, setScrollToId] = useState<string | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [cancelBusyId, setCancelBusyId] = useState<string | null>(null);
@@ -156,6 +164,45 @@ export function TransactionsPanel({
   useEffect(() => {
     if (txPage > txTotalPages) setTxPage(txTotalPages);
   }, [txPage, txTotalPages]);
+
+  useEffect(() => {
+    if (!focusTxId || !transactions.some((t) => t.id === focusTxId)) return;
+    setFilter(DEFAULT_TX_FILTER);
+    setPendingFocusId(focusTxId);
+    onFocused?.();
+  }, [focusTxId, transactions, onFocused]);
+
+  // Объявлен после сброса страницы при смене фильтра, чтобы переход на нужную страницу применился последним.
+  useEffect(() => {
+    if (!pendingFocusId || isFilterActive(filter)) return;
+    const idx = filtTxns.findIndex((t) => t.id === pendingFocusId);
+    setPendingFocusId(null);
+    if (idx < 0) return;
+    setTxPage(Math.floor(idx / TX_PAGE_SIZE) + 1);
+    setScrollToId(pendingFocusId);
+  }, [pendingFocusId, filter, filtTxns]);
+
+  useEffect(() => {
+    if (!scrollToId) return;
+    const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-tx-id="${scrollToId}"]`)).find(
+      (node) => node.offsetParent !== null
+    );
+    if (!el) {
+      setScrollToId(null);
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const id = scrollToId;
+    const start = window.setTimeout(() => setFlashId(id), 250);
+    const stop = window.setTimeout(() => {
+      setFlashId(null);
+      setScrollToId(null);
+    }, 750);
+    return () => {
+      window.clearTimeout(start);
+      window.clearTimeout(stop);
+    };
+  }, [scrollToId]);
 
   const paginatedTxns = useMemo(() => {
     const start = (txPage - 1) * TX_PAGE_SIZE;
@@ -223,8 +270,9 @@ export function TransactionsPanel({
         <button
           key={t.id}
           type="button"
+          data-tx-id={t.id}
           onClick={() => openTx(t)}
-          className={`w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-muted/50 active:bg-muted transition-colors border-b border-border/40 ${cancelled ? "opacity-60" : ""}`}
+          className={`w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-muted/50 active:bg-muted transition-colors duration-300 border-b border-border/40 ${cancelled ? "opacity-60" : ""} ${flashId === t.id ? "!bg-primary/20" : ""}`}
         >
           <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: pmCfg.bg }}>
             <Icon name={pmCfg.icon} size={15} style={{ color: pmCfg.color }} />
@@ -251,8 +299,9 @@ export function TransactionsPanel({
     return (
       <tr
         key={t.id}
+        data-tx-id={t.id}
         onClick={() => openTx(t)}
-        className={`hover:bg-muted/50 border-b border-border/40 cursor-pointer ${cancelled ? "opacity-60" : ""}`}
+        className={`hover:bg-muted/50 border-b border-border/40 cursor-pointer transition-colors duration-300 ${cancelled ? "opacity-60" : ""} ${flashId === t.id ? "!bg-primary/20" : ""}`}
       >
         <td className="px-4 py-2.5 text-[12px] text-foreground/80 font-mono whitespace-nowrap">{time}</td>
         <td className="px-4 py-2.5">

@@ -27,6 +27,7 @@ import { RevenueSlicePanel } from "@/components/reports/revenue-slice-panel";
 import { OperationDateField } from "@/components/ui/operation-date-field";
 import { Modal } from "@/components/ui/modal";
 import { fmtMskDateKey, mskDateKey } from "@/lib/msk-time";
+import { TX_FOCUS_PARAM } from "@/lib/transaction-link";
 
 export default function ReportsPage() {
   const { transactions, hotelId, setHotelId, bookings, rooms, beds, hotels, organizationStays, pmConfig, transactionCategories, refresh, loading, canManageSettings, canWriteHotelOps } = useApp();
@@ -40,6 +41,22 @@ export default function ReportsPage() {
 
   const activeHotelId = hotelId === "all" ? (hotels[0]?.id ?? "") : hotelId;
   const activeHotelName = hotels.find((h) => h.id === activeHotelId)?.name ?? "";
+
+  const [focusTxId, setFocusTxId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const txId = params.get(TX_FOCUS_PARAM);
+    if (params.get("tab") === "transactions" || txId) setTab("transactions");
+    if (txId) setFocusTxId(txId);
+    if (window.location.search) window.history.replaceState(null, "", "/reports");
+  }, []);
+
+  useEffect(() => {
+    if (!focusTxId || hotelId === "all") return;
+    const tx = transactions.find((t) => t.id === focusTxId);
+    if (tx && tx.hotelId !== hotelId) setHotelId(tx.hotelId);
+  }, [focusTxId, transactions, hotelId, setHotelId]);
 
   function openTransactions(preset: Partial<TxFilterState>) {
     setTab("transactions");
@@ -354,6 +371,8 @@ export default function ReportsPage() {
             canCancelTransactions={canWriteHotelOps}
             onRefresh={refresh}
             preset={txPreset}
+            focusTxId={focusTxId}
+            onFocused={() => setFocusTxId(null)}
           />
         )}
 

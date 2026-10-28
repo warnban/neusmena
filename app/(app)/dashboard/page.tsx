@@ -1,23 +1,19 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-} from "recharts";
-import {
-  Plus, UserCheck, LogOut, ShoppingBag, ArrowRightLeft, RotateCcw,
-  Gauge, LogIn, Users, Wallet, TrendingUp, ChevronRight, Search,
+  Plus, ShoppingBag, ArrowRightLeft, Search,
 } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { Section, TableSkeleton } from "@/components/ui/primitives";
 import { NewBookingModal } from "@/components/modals/new-booking-modal";
 import { CheckInModal } from "@/components/modals/check-in-modal";
 import { BookingModal } from "@/components/modals/booking-modal";
-import { QueueModal } from "@/components/modals/queue-modal";
 import { SaleModal } from "@/components/modals/sale-modal";
-import { RefundModal } from "@/components/modals/refund-modal";
 import { RelocateModal } from "@/components/modals/relocate-modal";
 import { QuickLookupModal } from "@/components/modals/quick-lookup-modal";
+import { OpsTasksCard } from "@/components/tasks/ops-tasks-card";
+import { RecentOpsCard } from "@/components/dashboard/recent-ops-card";
 import {
   buildStayReminders,
   filterPaymentDueBookings,
@@ -25,77 +21,18 @@ import {
   paymentSoonInfo,
   type StayReminderKind,
 } from "@/lib/booking-payment-due";
-import { mskAddDays, mskDayAfter, mskDateKey, parseMskDateKey } from "@/lib/msk-time";
+import { mskDayAfter, mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 import { isAwaitingCheckIn } from "@/lib/booking-arrivals";
 import { guestStayPlace } from "@/lib/dorm";
 import { useApp } from "@/components/providers/app-data";
 import { money, fmtDate, inits } from "@/lib/format";
-import { calcKpis } from "@/lib/reporting";
-import { occupancyCapacityLabel, liveOccupancySnapshot } from "@/lib/occupancy-capacity";
-import { pmCodes } from "@/lib/payment-methods";
+import { liveOccupancySnapshot } from "@/lib/occupancy-capacity";
 import type { Booking } from "@/lib/types";
 
 const STAY_REMINDER_LABEL: Record<StayReminderKind, string> = {
   paymentSoon: "скоро оплата",
   checkout: "выезд",
 };
-
-/** KPI-ячейка сводки смены (плотный дашборд-кластер). */
-function Metric({
-  label,
-  value,
-  sub,
-  icon,
-  color = "hsl(var(--muted-foreground))",
-  bg = "hsl(var(--muted-foreground) / 0.12)",
-  emphasize = false,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  icon: ReactNode;
-  color?: string;
-  bg?: string;
-  emphasize?: boolean;
-  onClick?: () => void;
-}) {
-  const Cmp = onClick ? "button" : "div";
-  return (
-    <Cmp
-      onClick={onClick}
-      type={onClick ? "button" : undefined}
-      className={`group relative flex flex-col items-start text-left bg-card px-4 py-3.5 transition-colors outline-none ${
-        onClick
-          ? "cursor-pointer hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          : ""
-      }`}
-    >
-      <div className="flex items-center gap-2 w-full">
-        <span
-          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
-          style={{ background: bg, color }}
-        >
-          {icon}
-        </span>
-        <span className="eyebrow truncate">{label}</span>
-        {onClick && (
-          <ChevronRight
-            size={14}
-            className="ml-auto text-muted-foreground/40 group-hover:text-muted-foreground transition-colors flex-shrink-0"
-          />
-        )}
-      </div>
-      <span
-        className="font-display text-[24px] font-semibold leading-none mt-2.5 tabular"
-        style={emphasize ? { color } : { color: "hsl(var(--foreground))" }}
-      >
-        {value}
-      </span>
-      {sub && <span className="text-[11px] text-muted-foreground mt-1.5 truncate max-w-full">{sub}</span>}
-    </Cmp>
-  );
-}
 
 /** Компактная кнопка действия смены (тихий язык). */
 function ActionButton({
@@ -189,14 +126,15 @@ function GuestRow({
 }
 
 export default function DashboardPage() {
-  const { bookings, rooms, beds, hotels, hotelId, transactions, organizationStays, paymentMethods, loading, refresh } = useApp();
+  const {
+    bookings, rooms, beds, hotels, hotelId, transactions, loading, refresh,
+    pmConfig, transactionCategories, canManageSettings, canWriteHotelOps,
+  } = useApp();
   const [showNewBooking, setShowNewBooking] = useState(false);
   const [checkInBooking, setCheckInBooking] = useState<Booking | null>(null);
   const [selBooking, setSelBooking] = useState<Booking | null>(null);
   const [bookingTab, setBookingTab] = useState<"details" | "payment" | "history">("details");
-  const [queueMode, setQueueMode] = useState<"arrival" | "departure" | "payment" | null>(null);
   const [showSale, setShowSale] = useState(false);
-  const [showRefund, setShowRefund] = useState(false);
   const [showRelocate, setShowRelocate] = useState(false);
   const [showLookup, setShowLookup] = useState(false);
 
@@ -208,29 +146,9 @@ export default function DashboardPage() {
     () => (hotelId === "all" ? bookings : bookings.filter((b) => b.hotelId === hotelId)),
     [bookings, hotelId]
   );
-  const scopedRooms = useMemo(
-    () => (hotelId === "all" ? rooms : rooms.filter((r) => r.hotelId === hotelId)),
-    [rooms, hotelId]
-  );
-  const scopedBeds = useMemo(
-    () => (hotelId === "all" ? beds : beds.filter((b) => b.hotelId === hotelId)),
-    [beds, hotelId]
-  );
   const scopedTxns = useMemo(
     () => (hotelId === "all" ? transactions : transactions.filter((t) => t.hotelId === hotelId)),
     [transactions, hotelId]
-  );
-
-  const codes = useMemo(() => pmCodes(paymentMethods), [paymentMethods]);
-
-  const scopedOrgStays = useMemo(
-    () => (hotelId === "all" ? organizationStays : organizationStays.filter((s) => s.hotelId === hotelId)),
-    [organizationStays, hotelId]
-  );
-
-  const kpis = useMemo(
-    () => calcKpis(scopedTxns, scopedBookings, scopedRooms, codes, scopedBeds, scopedOrgStays),
-    [scopedTxns, scopedBookings, scopedRooms, scopedBeds, scopedOrgStays, codes.join(",")]
   );
 
   const todayKey = mskDateKey(TODAY);
@@ -267,42 +185,13 @@ export default function DashboardPage() {
     () => buildStayReminders(scopedBookings, mskDateKey(), scopedTxns),
     [scopedBookings, scopedTxns]
   );
-  const todayOccupancy = useMemo(
-    () => liveOccupancySnapshot(scopedRooms, scopedBeds),
-    [scopedRooms, scopedBeds]
-  );
-
-  const occChartData = useMemo(() => {
-    const todayKey = mskDateKey(TODAY);
-    const capacity = Math.max(1, todayOccupancy.capacity);
-    const weekday = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
-    return Array.from({ length: 7 }, (_, i) => {
-      const key = mskAddDays(todayKey, i - 6);
-      const [y, m, d] = key.split("-").map(Number);
-      const label = weekday[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-      if (key === todayKey) {
-        return { d: label, v: todayOccupancy.pct, places: `${todayOccupancy.occupied}/${todayOccupancy.capacity}` };
-      }
-      const occupied = scopedBookings.filter((b) => {
-        if (b.status !== "checkedin" && b.status !== "checkedout") return false;
-        return mskDateKey(b.checkIn) <= key && mskDateKey(b.checkOut) > key;
-      }).length;
-      return {
-        d: label,
-        v: Math.min(100, Math.round((occupied / capacity) * 100)),
-        places: `${occupied}/${capacity}`,
-      };
-    });
-  }, [scopedBookings, todayOccupancy, TODAY]);
 
   const modals = (
     <>
       {showNewBooking && <NewBookingModal onClose={() => setShowNewBooking(false)} />}
       {checkInBooking && <CheckInModal booking={checkInBooking} onClose={() => setCheckInBooking(null)} />}
       {selBooking && <BookingModal booking={selBooking} initialTab={bookingTab} onClose={() => setSelBooking(null)} />}
-      {queueMode && <QueueModal mode={queueMode} onClose={() => setQueueMode(null)} />}
       {showSale && <SaleModal onClose={() => setShowSale(false)} />}
-      {showRefund && <RefundModal onClose={() => setShowRefund(false)} />}
       {showRelocate && <RelocateModal onClose={() => setShowRelocate(false)} />}
       {showLookup && <QuickLookupModal onClose={() => setShowLookup(false)} />}
     </>
@@ -324,73 +213,12 @@ export default function DashboardPage() {
     <>
       <TopBar title={hotelId === "all" ? "Смена · Все отели" : "Смена"} subtitle={fmtDate(TODAY)} />
       <div className="flex-1 overflow-auto p-4 md:p-6 space-y-5 min-w-0">
-        {/* Сводка смены — плотный KPI-кластер с семантическими акцентами */}
-        <div className="rounded-lg border border-border overflow-hidden bg-border">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px">
-            <Metric
-              label="Загрузка"
-              value={`${todayOccupancy.pct}%`}
-              sub={occupancyCapacityLabel(todayOccupancy.occupied, todayOccupancy.capacity)}
-              icon={<Gauge size={15} />}
-              color="hsl(var(--primary))"
-              bg="hsl(var(--primary) / 0.12)"
-            />
-            <Metric
-              label="Заезды"
-              value={String(arrivals.length)}
-              sub="ждут заселения"
-              icon={<LogIn size={15} />}
-              color="hsl(var(--success))"
-              bg="hsl(var(--success) / 0.12)"
-              emphasize={arrivals.length > 0}
-              onClick={arrivals.length ? () => setQueueMode("arrival") : undefined}
-            />
-            <Metric
-              label="Выезды"
-              value={String(departures.length)}
-              sub="сегодня"
-              icon={<LogOut size={15} />}
-              color="hsl(var(--warning))"
-              bg="hsl(var(--warning) / 0.14)"
-              emphasize={departures.length > 0}
-              onClick={departures.length ? () => setQueueMode("departure") : undefined}
-            />
-            <Metric
-              label="В отеле"
-              value={String(todayOccupancy.occupied)}
-              sub="гостей"
-              icon={<Users size={15} />}
-            />
-            <Metric
-              label="К оплате"
-              value={String(payDue.length)}
-              sub={money(payDueTotal)}
-              icon={<Wallet size={15} />}
-              color={payDue.length ? "hsl(var(--destructive))" : "hsl(var(--muted-foreground))"}
-              bg={payDue.length ? "hsl(var(--destructive) / 0.12)" : "hsl(var(--muted-foreground) / 0.12)"}
-              emphasize={payDue.length > 0}
-              onClick={payDue.length ? () => setQueueMode("payment") : undefined}
-            />
-            <Metric
-              label="RevPAR"
-              value={money(kpis.revpar)}
-              sub={`ADR ${money(kpis.adr)} · месяц`}
-              icon={<TrendingUp size={15} />}
-              color="hsl(var(--vip))"
-              bg="hsl(var(--vip) / 0.14)"
-            />
-          </div>
-        </div>
-
         {/* Действия смены — один primary + тихие вторичные */}
         <div className="flex flex-wrap gap-2">
           <ActionButton icon={<Plus size={15} />} label="Новое бронирование" primary onClick={() => setShowNewBooking(true)} />
           <ActionButton icon={<Search size={15} />} label="Найти гостя" onClick={() => setShowLookup(true)} />
-          <ActionButton icon={<UserCheck size={15} />} label="Заселить" count={arrivals.length} onClick={() => setQueueMode("arrival")} />
-          <ActionButton icon={<LogOut size={15} />} label="Выселить" count={departures.length} onClick={() => setQueueMode("departure")} />
           <ActionButton icon={<ArrowRightLeft size={15} />} label="Переселить" onClick={() => setShowRelocate(true)} />
           <ActionButton icon={<ShoppingBag size={15} />} label="Продажа" onClick={() => setShowSale(true)} />
-          <ActionButton icon={<RotateCcw size={15} />} label="Возврат" onClick={() => setShowRefund(true)} />
         </div>
 
         {hotelId === "all" && (
@@ -429,30 +257,6 @@ export default function DashboardPage() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 bg-card rounded-lg p-5 border border-border">
-            <h3 className="eyebrow mb-4">Загрузка по дням</h3>
-            <ResponsiveContainer width="100%" height={160}>
-              <AreaChart data={occChartData} margin={{ left: -15, right: 4, top: 4 }}>
-                <defs>
-                  <linearGradient id="gOcc" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.14} />
-                    <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="2 4" vertical={false} />
-                <XAxis dataKey="d" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} domain={[0, 100]} tickFormatter={(v) => v + "%"} />
-                <Tooltip
-                  formatter={(v, _n, item) => [
-                    `${String(v)}% · ${String((item as { payload?: { places?: string } }).payload?.places ?? "")}`,
-                    "Загрузка",
-                  ]}
-                />
-                <Area type="monotone" dataKey="v" stroke="hsl(var(--primary))" strokeWidth={2} fill="url(#gOcc)" dot={false} activeDot={{ r: 4 }} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-
           <div className="bg-card rounded-lg p-4 border border-border flex flex-col">
             <div className="flex items-center justify-between border-b border-border pb-1.5 mb-3">
               <h3 className="eyebrow">Ожидается оплата сегодня</h3>
@@ -486,6 +290,25 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
+
+          <OpsTasksCard />
+          <RecentOpsCard
+            bookings={scopedBookings}
+            transactions={scopedTxns}
+            rooms={rooms}
+            beds={beds}
+            hotels={hotels}
+            hotelId={hotelId}
+            pmConfig={pmConfig}
+            transactionCategories={transactionCategories}
+            canManage={canManageSettings}
+            canCancel={canWriteHotelOps}
+            onRefresh={refresh}
+            onOpenBooking={(booking, tab) => {
+              setSelBooking(booking);
+              setBookingTab(tab);
+            }}
+          />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

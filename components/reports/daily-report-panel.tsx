@@ -7,7 +7,7 @@ import { Icon } from "@/components/icon";
 import { DatePicker } from "@/components/ui/date-picker";
 import { money, fmtDate } from "@/lib/format";
 import { mskDateKey, fmtMskDateTime } from "@/lib/msk-time";
-import type { DailyGuestMoveLine, DailyPmBreakdown } from "@/lib/daily-report";
+import type { DailyDebtorLine, DailyGuestMoveLine, DailyPmBreakdown } from "@/lib/daily-report";
 import { foreignerMovesForDay, formatDailyReportText } from "@/lib/daily-report";
 import { useApp } from "@/components/providers/app-data";
 import { txCategoryLabel } from "@/lib/tx-categories";
@@ -35,6 +35,7 @@ type ReportData = {
   expenseOnlyTotal?: number;
   encashmentTotal?: number;
   byPayment: DailyPmBreakdown[];
+  debtors?: DailyDebtorLine[];
   closedAt?: string;
 };
 
@@ -455,6 +456,33 @@ export function DailyReportPanel({
                 <h4 className="text-[12px] font-bold text-muted-foreground uppercase mb-1">Итого денег в кассе</h4>
                 <div className="text-[26px] font-black text-primary">{money(report.cashClosing)}</div>
               </section>
+
+              {report.debtors && (
+                <section className="pt-3 border-t border-border">
+                  <h4 className="text-[12px] font-bold text-muted-foreground uppercase mb-1.5">
+                    Должники <span className="text-foreground">{report.debtors.length}</span>
+                    {report.debtors.length > 0 && (
+                      <span className="text-destructive normal-case"> · {money(report.debtors.reduce((s, d) => s + d.debt, 0))}</span>
+                    )}
+                  </h4>
+                  {report.debtors.length === 0 ? (
+                    <p className="text-[12px] text-muted-foreground">Нет</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {report.debtors.map((d) => (
+                        <li key={d.bookingId} className="text-[12.5px] text-foreground flex gap-2">
+                          <span className="font-bold tabular-nums min-w-[3.5rem]">{d.place}</span>
+                          <span className="flex-1 min-w-0 truncate">{d.name}</span>
+                          <span className="font-bold text-destructive tabular-nums">
+                            {money(d.debt)}
+                            {d.nights > 0 && <span className="font-normal text-muted-foreground"> · {d.nights} сут.</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
 
               <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-border">
                 <ForeignerMoves title="Заезды иностранцев" rows={foreigners.arrivals} />

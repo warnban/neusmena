@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  isPaymentDueToday,
   isValidPaidThrough,
   nightsDueThrough,
   nightsFromFirstUnpaidToPaidThrough,
   paidThroughAfterNights,
   paidThroughNote,
+  paymentDueInfo,
 } from "@/lib/booking-payment-due";
 import { formatStayNightPeriod } from "@/lib/booking-transaction-notes";
 import type { Booking } from "@/lib/types";
@@ -56,5 +58,28 @@ describe("nights due before and after 12:00", () => {
 
   it("explicit past dates are counted as whole days", () => {
     expect(nightsDueThrough(booking, "2026-10-01", new Date("2026-10-03T02:00:00+03:00"))).toBe(2);
+  });
+});
+
+describe("last unpaid night before checkout", () => {
+  const stay = {
+    id: "b2",
+    status: "checkedin",
+    checkIn: new Date("2026-09-01T00:00:00+03:00"),
+    checkOut: new Date("2026-09-04T00:00:00+03:00"),
+    amount: 3000,
+    paid: 2000,
+  } as Booking;
+
+  it("a guest leaving tomorrow with tonight unpaid is a debtor today", () => {
+    expect(isPaymentDueToday(stay, "2026-09-03")).toBe(true);
+    const due = paymentDueInfo(stay, "2026-09-03");
+    expect(due.debtNights).toBe(1);
+    expect(due.debt).toBe(1000);
+  });
+
+  it("is not a debtor when the last night is paid or on the checkout day", () => {
+    expect(isPaymentDueToday({ ...stay, paid: 3000 }, "2026-09-03")).toBe(false);
+    expect(isPaymentDueToday(stay, "2026-09-04")).toBe(false);
   });
 });
