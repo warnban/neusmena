@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Plus, ShieldCheck } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
@@ -77,7 +77,7 @@ function ruDateToKey(ru: string): string {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : "";
 }
 
-export default function TasksPage() {
+function TasksPage() {
   const { bookings, guests, hotelId, loading, staff, currentUser, canWriteHotelOps, refreshSilent } = useApp();
   const router = useRouter();
   const [view, setView] = useSectionTab("tab", ["active", "mine", "overdue", "done"], "active");
@@ -506,5 +506,13 @@ function TaskRow({
         </div>
       )}
     </li>
+  );
+}
+
+export default function TasksPageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <TasksPage />
+    </Suspense>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft, ChevronRight, Sun, Moon, Sparkles,
   LayoutGrid, Users, Check, Loader2,
@@ -45,7 +45,7 @@ function StaffAvatar({ person, size = 28 }: { person: StaffMember; size?: number
   );
 }
 
-export default function SchedulePage() {
+function SchedulePage() {
   const { staff, hotelId, hotels, loading, canManageSettings } = useApp();
   const [weekStartKey, setWeekStartKey] = useState(() => mondayOfMsk());
   const [entries, setEntries] = useState<GridEntry[]>([]);
@@ -549,5 +549,13 @@ function AdminDayCell({
     >
       + смена
     </button>
+  );
+}
+
+export default function SchedulePageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <SchedulePage />
+    </Suspense>
   );
 }

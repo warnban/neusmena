@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Table2, StickyNote, Lock } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
@@ -10,7 +10,7 @@ import { NotesTablesTab } from "@/components/notes/notes-tables-tab";
 import { NotesCardsTab } from "@/components/notes/notes-cards-tab";
 import type { NoteCard, NotePage } from "@/lib/types";
 
-export default function NotesPage() {
+function NotesPage() {
   const { loading, canManageSettings } = useApp();
   const [tab, setTab] = useSectionTab("tab", ["tables", "cards"], "tables");
   const [pages, setPages] = useState<NotePage[]>([]);
@@ -91,5 +91,13 @@ export default function NotesPage() {
         )}
       </div>
     </>
+  );
+}
+
+export default function NotesPageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <NotesPage />
+    </Suspense>
   );
 }

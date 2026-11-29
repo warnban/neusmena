@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Building2, Copy, Check, Link2, X, BedDouble } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
@@ -45,7 +45,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-export default function SettingsPage() {
+function SettingsPage() {
   const { hotels, staff, session, loading, canManageSettings, refresh, paymentMethods, bookingSources, services, expenses, roomCategories } = useApp();
   const [sTab, setSTab] = useSectionTab("tab", ["hotel", "staff", "finance", "system"], "hotel");
   const [selHotel, setSelHotel] = useState<Hotel | null>(null);
@@ -924,5 +924,13 @@ function EditStaffModal({
         </button>
       </form>
     </Modal>
+  );
+}
+
+export default function SettingsPageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <SettingsPage />
+    </Suspense>
   );
 }

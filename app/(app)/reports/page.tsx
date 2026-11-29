@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/shell/topbar";
@@ -10,7 +10,6 @@ import { useSectionTab } from "@/components/shell/use-section-tab";
 import { fmtMskDateKey, mskDateKey } from "@/lib/msk-time";
 import { monthDateRange, type MonthKey } from "@/lib/month-comparison";
 import { TX_FOCUS_PARAM } from "@/lib/transaction-link";
-import { useState } from "react";
 import type { TxFilterState } from "@/components/reports/transactions-panel";
 
 const chunkFallback = () => <TableSkeleton rows={6} cols={4} />;
@@ -58,7 +57,7 @@ const TAB_LABEL: Record<ReportTab, string> = {
   transactions: "Транзакции",
 };
 
-export default function ReportsPage() {
+function ReportsPage() {
   const {
     transactions, hotelId, setHotelId, bookings, rooms, beds, hotels, organizationStays,
     pmConfig, transactionCategories, refresh, loading, canManageSettings, canWriteHotelOps, session,
@@ -224,5 +223,13 @@ export default function ReportsPage() {
         )}
       </div>
     </>
+  );
+}
+
+export default function ReportsPageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <ReportsPage />
+    </Suspense>
   );
 }

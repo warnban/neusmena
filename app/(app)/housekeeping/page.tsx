@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { Check, CheckCheck, Printer } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
@@ -61,7 +61,7 @@ function printTaskList(active: HkTask[], hotelName: string) {
   }
 }
 
-export default function HousekeepingPage() {
+function HousekeepingPage() {
   const { hkTasks, hotelId, hotels, rooms, beds, bookings, organizations, organizationStays, loading, refresh } = useApp();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [view, setView] = useSectionTab("tab", ["today", "beds"], "today");
@@ -325,5 +325,13 @@ export default function HousekeepingPage() {
         </p>
       </div>
     </>
+  );
+}
+
+export default function HousekeepingPageEntry() {
+  return (
+    <Suspense fallback={null}>
+      <HousekeepingPage />
+    </Suspense>
   );
 }
