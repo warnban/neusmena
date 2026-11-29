@@ -56,7 +56,7 @@ export type OccupancyOrganizationStay = {
   }[];
 };
 
-function orgRoomStillIn(roomStay: OccupancyOrganizationStay["rooms"][number]): boolean {
+function orgRoomStillIn(roomStay: { status?: string; checkedOutAt?: Date | string | null }): boolean {
   if (roomStay.checkedOutAt) return false;
   if (roomStay.status && roomStay.status !== "active") return false;
   return true;
