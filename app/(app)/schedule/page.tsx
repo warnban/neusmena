@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useApp } from "@/components/providers/app-data";
 import { fmtDate, inits } from "@/lib/format";
 import {
@@ -50,7 +51,7 @@ export default function SchedulePage() {
   const [entries, setEntries] = useState<GridEntry[]>([]);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState("");
-  const [view, setView] = useState<ViewMode>("days");
+  const [view, setView] = useSectionTab("tab", ["days", "people"], "days");
   const hydratedRef = useRef(false);
   const skipSaveRef = useRef(true);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

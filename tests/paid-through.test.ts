@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isCheckoutTomorrow,
   isPaymentDueToday,
   isValidPaidThrough,
   nightsDueThrough,
@@ -9,7 +10,7 @@ import {
   paymentDueInfo,
 } from "@/lib/booking-payment-due";
 import { formatStayNightPeriod } from "@/lib/booking-transaction-notes";
-import type { Booking } from "@/lib/types";
+import type { Booking, Transaction } from "@/lib/types";
 
 describe("paid-through convention (day of checkout until 12:00)", () => {
   it("one night from 30.09 is paid until 01.10", () => {
@@ -81,5 +82,87 @@ describe("last unpaid night before checkout", () => {
   it("is not a debtor when the last night is paid or on the checkout day", () => {
     expect(isPaymentDueToday({ ...stay, paid: 3000 }, "2026-09-03")).toBe(false);
     expect(isPaymentDueToday(stay, "2026-09-04")).toBe(false);
+  });
+});
+
+describe("unpaid last night on the day before checkout", () => {
+  const stay = {
+    id: "b-dec",
+    status: "checkedin",
+    checkIn: new Date("2026-12-01T00:00:00.000Z"),
+    checkOut: new Date("2026-12-03T00:00:00.000Z"),
+    amount: 2000,
+    paid: 1000,
+  } as Booking;
+
+  const tx = {
+    id: "t",
+    hotelId: "h",
+    bookingId: "b-dec",
+    date: new Date("2026-12-01T15:00:00+03:00"),
+    type: "payment",
+    category: "accommodation",
+    paymentMethod: "cash",
+    amount: 1000,
+    paymentNights: 1,
+    cancelledAt: null,
+    stayExtra: null,
+  } as Transaction;
+
+  it("after 12:00 on 02.12 the unpaid night is due, even though checkout is tomorrow", () => {
+    const afternoon = new Date("2026-12-02T15:00:00+03:00");
+    expect(nightsDueThrough(stay, "2026-12-02", afternoon)).toBe(2);
+    expect(isPaymentDueToday(stay, "2026-12-02", [tx])).toBe(true);
+    expect(isCheckoutTomorrow(stay, "2026-12-02")).toBe(true);
+  });
+
+  it("before 12:00 on 02.12 the paid night is still current", () => {
+    const morning = new Date("2026-12-02T10:00:00+03:00");
+    expect(nightsDueThrough(stay, "2026-12-02", morning)).toBe(1);
+  });
+});
+
+describe("partial night payment", () => {
+  const stay = {
+    id: "b3",
+    status: "checkedin",
+    checkIn: new Date("2026-09-01T00:00:00+03:00"),
+    checkOut: new Date("2026-09-04T00:00:00+03:00"),
+    amount: 6000,
+    paid: 500,
+  } as Booking;
+
+  const partial = (amount: number): Transaction =>
+    ({
+      id: `p-${amount}`,
+      hotelId: "h",
+      bookingId: "b3",
+      date: new Date("2026-09-01T12:00:00+03:00"),
+      type: "payment",
+      category: "accommodation",
+      paymentMethod: "cash",
+      amount,
+      paymentNights: 0,
+      cancelledAt: null,
+      stayExtra: null,
+    }) as Transaction;
+
+  it("leaves the night open and the rest of the tariff as debt", () => {
+    const txs = [partial(500)];
+    expect(isPaymentDueToday(stay, "2026-09-01", txs)).toBe(true);
+    const due = paymentDueInfo(stay, "2026-09-01", txs);
+    expect(due.prepaidNights).toBe(0);
+    expect(due.nightly).toBe(2000);
+    expect(due.debt).toBe(1500);
+  });
+
+  it("closes the night once partial payments reach the tariff", () => {
+    const txs = [partial(1000), partial(1000)];
+    const paidStay = { ...stay, paid: 2000 };
+    expect(paymentDueInfo(paidStay, "2026-09-01", txs).prepaidNights).toBe(1);
+    expect(isPaymentDueToday(paidStay, "2026-09-01", txs)).toBe(false);
+    const nextDay = paymentDueInfo(paidStay, "2026-09-02", txs);
+    expect(nextDay.debtNights).toBe(1);
+    expect(nextDay.debt).toBe(2000);
   });
 });

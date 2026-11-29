@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { syncScheduledCleaning } from "@/lib/housekeeping";
+import { syncScheduledCleaning, hkTimeNow, formatHkPlaceLabel } from "@/lib/housekeeping";
 import { assertHotelAccess } from "@/lib/permissions";
+import { mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -51,26 +52,53 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json();
-  const { hotelId, roomId, roomNumber, type, category, assignee, priority = "normal", time = "", est = "" } = body;
+  const hotelId = String(body.hotelId ?? "");
+  const roomId = body.roomId ? String(body.roomId) : null;
+  const bedId = body.bedId ? String(body.bedId) : null;
+  const resetsCycle = body.resetsCycle !== false;
+  let roomNumber = body.roomNumber ? String(body.roomNumber).trim() : "";
+  const type = body.type ? String(body.type).trim() : resetsCycle ? "Внеплановый перестил" : "Перестил без сдвига срока";
 
-  if (!hotelId || !roomNumber?.trim() || !type?.trim()) {
+  if (!hotelId || (!roomNumber && !roomId)) {
     return NextResponse.json({ error: "Заполните обязательные поля" }, { status: 400 });
   }
 
-  const access = await assertHotelAccess(session, String(hotelId));
+  const access = await assertHotelAccess(session, hotelId);
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+
+  if (!roomNumber && roomId) {
+    const room = await prisma.room.findUnique({ where: { id: roomId }, select: { number: true } });
+    const bed = bedId ? await prisma.bed.findUnique({ where: { id: bedId }, select: { label: true } }) : null;
+    roomNumber = room ? (bed ? formatHkPlaceLabel(room.number, bed.label) : room.number) : "";
+  }
+  if (!roomNumber) return NextResponse.json({ error: "Место не найдено" }, { status: 400 });
+
+  const open = await prisma.hkTask.findFirst({
+    where: {
+      hotelId,
+      roomId,
+      bedId,
+      status: { in: ["pending", "in_progress"] },
+    },
+  });
+  if (open) {
+    return NextResponse.json({ error: "На это место уже есть задача в списке на сегодня" }, { status: 400 });
+  }
 
   const task = await prisma.hkTask.create({
     data: {
       hotelId,
-      roomId: roomId || null,
-      roomNumber: String(roomNumber).trim(),
-      type: String(type).trim(),
-      category: category && ["checkout", "relocation", "scheduled"].includes(category) ? category : "checkout",
-      assignee: String(assignee || "").trim() || "—",
-      priority: priority === "high" ? "high" : "normal",
-      time: String(time),
-      est: String(est),
+      roomId,
+      bedId,
+      roomNumber,
+      type,
+      category: "scheduled",
+      assignee: "—",
+      priority: "normal",
+      time: hkTimeNow(),
+      est: "45 мин",
+      dueOn: parseMskDateKey(mskDateKey()),
+      resetsCycle,
     },
   });
 

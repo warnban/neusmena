@@ -17,11 +17,11 @@ export function ShiftHandoverPanel({
   hotelName: string;
   pmConfig: Record<string, { label: string; color: string; bg: string; icon: string }>;
 }) {
-  const { transactions, bookings, rooms, beds, paymentMethods } = useApp();
+  const { transactions, bookings, rooms, beds, paymentMethods, organizationStays } = useApp();
 
   const data = useMemo(
-    () => buildShiftHandover(transactions, bookings, rooms, paymentMethods, hotelId, mskDateKey(), beds),
-    [transactions, bookings, rooms, beds, paymentMethods, hotelId]
+    () => buildShiftHandover(transactions, bookings, rooms, paymentMethods, hotelId, mskDateKey(), beds, organizationStays),
+    [transactions, bookings, rooms, beds, paymentMethods, organizationStays, hotelId]
   );
 
   const nowLabel = fmtMskDateTime(new Date());

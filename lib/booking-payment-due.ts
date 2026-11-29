@@ -48,8 +48,7 @@ export function accommodationRefundNights(
     .reduce((s, t) => s + Math.max(0, t.paymentNights ?? 0), 0);
 }
 
-/** Ночей предоплаты по транзакциям (paymentNights) или по сумме/тарифу.
- *  Смежные (split) платежи объединяются в одну «оплату» по paymentGroupId,
+/** Смежные (split) платежи объединяются в одну «оплату» по paymentGroupId,
  *  чтобы одинаковый paymentNights у N частей не считался N раз. */
 type NightSpan = {
   id: string;
@@ -58,31 +57,6 @@ type NightSpan = {
   amount: number;
   paid: number;
 };
-
-export function prepaidNightsFromTransactions(
-  booking: Pick<NightSpan, "id" | "checkIn" | "checkOut">,
-  transactions?: AccommodationTx[],
-  refundNights = accommodationRefundNights(booking.id, transactions)
-): number | null {
-  const payments = accommodationPaymentTransactions(booking.id, transactions);
-  if (!payments.length) return null;
-  const hasExplicit = payments.some((p) => p.paymentNights != null && p.paymentNights > 0);
-  if (!hasExplicit) return null;
-
-  const seenGroups = new Set<string>();
-  let paidNights = 0;
-  for (const p of payments) {
-    const n = p.paymentNights ?? 0;
-    if (n <= 0) continue;
-    if (p.paymentGroupId) {
-      if (seenGroups.has(p.paymentGroupId)) continue;
-      seenGroups.add(p.paymentGroupId);
-    }
-    paidNights += n;
-  }
-  const maxNights = bookingStayNights(booking);
-  return Math.min(maxNights, Math.max(0, paidNights - refundNights));
-}
 
 export function bookingStayNights(booking: Pick<NightSpan, "checkIn" | "checkOut">): number {
   return mskNightDiff(booking.checkIn, booking.checkOut);
@@ -134,20 +108,67 @@ export function accommodationPaidTotal(
   return Math.max(booking.paid, fromTx);
 }
 
-export function prepaidNights(
-  booking: NightSpan,
-  paidOverride?: number,
-  transactions?: AccommodationTx[],
-  refundNights?: number
-): number {
-  const fromTx = prepaidNightsFromTransactions(booking, transactions, refundNights);
-  if (fromTx != null) return fromTx;
+function explicitNightCount(payments: AccommodationTx[]): number {
+  const seenGroups = new Set<string>();
+  let paidNights = 0;
+  for (const p of payments) {
+    const n = p.paymentNights ?? 0;
+    if (n <= 0) continue;
+    if (p.paymentGroupId) {
+      if (seenGroups.has(p.paymentGroupId)) continue;
+      seenGroups.add(p.paymentGroupId);
+    }
+    paidNights += n;
+  }
+  return paidNights;
+}
 
+/** Взносы с paymentNights = 0: деньги есть, ночь ещё не закрыта. */
+function partialNightCash(payments: AccommodationTx[]): number {
+  return payments.filter((p) => p.paymentNights === 0).reduce((s, p) => s + p.amount, 0);
+}
+
+function contractNightly(booking: NightSpan): number {
   const nights = bookingStayNights(booking);
   const extrasOnBooking = stayExtrasTotal(
     booking as Partial<Pick<Booking, "earlyCheckInFee" | "lateCheckOutFee">>
   );
-  const nightly = nights > 0 ? Math.round(Math.max(0, booking.amount - extrasOnBooking) / nights) : 0;
+  return nights > 0 ? Math.round(Math.max(0, booking.amount - extrasOnBooking) / nights) : 0;
+}
+
+/**
+ * Тариф ещё не закрытых ночей без учёта частичных взносов.
+ * Частичная оплата не должна уменьшать цену суток.
+ */
+function tariffAfterClosedNights(
+  booking: NightSpan,
+  transactions: AccommodationTx[] | undefined,
+  nightPayments: AccommodationTx[],
+  explicitNights: number
+): number {
+  const closedPaid = nightPayments
+    .filter((p) => (p.paymentNights ?? 0) > 0)
+    .reduce((s, p) => s + p.amount, 0);
+  const extrasPaid = transactions?.length ? stayExtrasPaid(booking.id, transactions) : 0;
+  return unpaidNightTariff({
+    amount: booking.amount,
+    paid: closedPaid + extrasPaid,
+    stayNights: bookingStayNights(booking),
+    prepaidNights: explicitNights,
+    fallbackTariff: contractNightly(booking),
+  });
+}
+
+function legacyPrepaidNights(
+  booking: NightSpan,
+  paidOverride: number | undefined,
+  transactions: AccommodationTx[] | undefined
+): number {
+  const nights = bookingStayNights(booking);
+  const nightly = contractNightly(booking);
+  const extrasOnBooking = stayExtrasTotal(
+    booking as Partial<Pick<Booking, "earlyCheckInFee" | "lateCheckOutFee">>
+  );
   const paidTotal =
     paidOverride ??
     (transactions?.length ? accommodationPaidTotal(booking, transactions) : booking.paid);
@@ -159,13 +180,79 @@ export function prepaidNights(
 
   const exact = paid / nightly;
   const rounded = Math.round(exact);
+  if (rounded >= 1 && Math.abs(paid - rounded * nightly) <= Math.max(1, Math.round(nightly * 0.02))) {
+    return Math.min(nights, rounded);
+  }
+  return Math.min(nights, Math.floor(exact));
+}
+
+export type NightPaymentCoverage = {
+  /** Есть платежи с явным paymentNights, включая 0 (частичный взнос). */
+  explicit: boolean;
+  /** Есть частичный взнос, который не закрывал ночь сам по себе. */
+  hasPartial: boolean;
+  prepaidNights: number;
+  explicitNights: number;
+  partialCash: number;
+  tariff: number;
+  /** Сколько уже внесено в текущую ещё не закрытую ночь. */
+  openNightPaid: number;
+  /** Сколько не хватает до тарифа текущей ночи. */
+  openNightDebt: number;
+};
+
+/** Сколько ночей закрыто и какой долг остался на ближайшей неоплаченной. */
+export function nightPaymentCoverage(
+  booking: NightSpan,
+  transactions?: AccommodationTx[],
+  refundNights?: number,
+  paidOverride?: number
+): NightPaymentCoverage {
+  const payments = accommodationPaymentTransactions(booking.id, transactions);
+  const explicit = payments.some((p) => p.paymentNights != null);
+  const refunded = refundNights ?? accommodationRefundNights(booking.id, transactions);
   const maxNights = bookingStayNights(booking);
 
-  if (rounded >= 1 && Math.abs(paid - rounded * nightly) <= Math.max(1, Math.round(nightly * 0.02))) {
-    return Math.min(maxNights, rounded);
+  if (!explicit) {
+    const prepaid = legacyPrepaidNights(booking, paidOverride, transactions);
+    const tariff = contractNightly(booking);
+    return {
+      explicit: false,
+      hasPartial: false,
+      prepaidNights: prepaid,
+      explicitNights: prepaid,
+      partialCash: 0,
+      tariff,
+      openNightPaid: 0,
+      openNightDebt: tariff,
+    };
   }
 
-  return Math.min(maxNights, Math.floor(exact));
+  const explicitNights = explicitNightCount(payments);
+  const partialCash = partialNightCash(payments);
+  const tariff = tariffAfterClosedNights(booking, transactions, payments, explicitNights);
+  const partialNights = tariff > 0 ? Math.floor(partialCash / tariff) : 0;
+  const prepaidNights = Math.min(maxNights, Math.max(0, explicitNights + partialNights - refunded));
+  const openNightPaid = tariff > 0 ? partialCash % tariff : 0;
+  return {
+    explicit: true,
+    hasPartial: partialCash > 0,
+    prepaidNights,
+    explicitNights,
+    partialCash,
+    tariff,
+    openNightPaid,
+    openNightDebt: tariff > 0 ? tariff - openNightPaid : 0,
+  };
+}
+
+export function prepaidNights(
+  booking: NightSpan,
+  paidOverride?: number,
+  transactions?: AccommodationTx[],
+  refundNights?: number
+): number {
+  return nightPaymentCoverage(booking, transactions, refundNights, paidOverride).prepaidNights;
 }
 
 /** Оплачено до 12:00 этого дня (МСК). null — если нет предоплаты. */
@@ -231,12 +318,23 @@ export function paymentDueInfo(booking: Booking, dateKey = mskDateKey(), transac
   const effectivePaid = accommodationPaidTotal(booking, transactions);
   const contractBooking = { ...booking, paid: effectivePaid };
   const consumed = nightsDueThrough(booking, dateKey);
-  const prepaid = prepaidNights(contractBooking, undefined, transactions);
-  const nightly = debtNightlyRate(contractBooking, effectivePaid, transactions);
+  const coverage = nightPaymentCoverage(contractBooking, transactions);
+  const prepaid = coverage.prepaidNights;
+  const nightly = coverage.hasPartial
+    ? coverage.tariff
+    : debtNightlyRate(contractBooking, effectivePaid, transactions);
   const debtNights = isPaymentDueToday(booking, dateKey, transactions) ? Math.max(0, consumed - prepaid) : 0;
   const unpaid = Math.max(0, bookingStayNights(booking) - prepaid);
   const remainder = Math.max(0, contractBooking.amount - effectivePaid);
-  const debt = debtNights <= 0 ? 0 : debtNights >= unpaid ? remainder : debtNights * nightly;
+  let debt = 0;
+  if (debtNights > 0) {
+    if (coverage.hasPartial) {
+      const raw = coverage.openNightDebt + Math.max(0, debtNights - 1) * coverage.tariff;
+      debt = debtNights >= unpaid ? remainder : Math.min(remainder, raw);
+    } else {
+      debt = debtNights >= unpaid ? remainder : debtNights * nightly;
+    }
+  }
   return {
     debt,
     debtNights,

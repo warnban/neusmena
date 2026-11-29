@@ -20,6 +20,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       paymentMethod: body.paymentMethod,
       paymentAmount: body.paymentAmount,
       paymentNights: body.paymentNights,
+      countNightPaid: body.countNightPaid,
       paidThroughDate: body.paidThroughDate,
       note: body.note,
       discountPercent: body.discountPercent,

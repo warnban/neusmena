@@ -12,15 +12,16 @@ export async function loadHotelReportContext(hotelId: string, seatId: string) {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, seatId } });
   if (!hotel) return null;
 
-  const [transactions, bookings, rooms, beds, paymentMethods] = await Promise.all([
+  const [transactions, bookings, rooms, beds, paymentMethods, organizationStays] = await Promise.all([
     prisma.transaction.findMany({ where: { hotelId }, orderBy: { date: "desc" } }),
     prisma.booking.findMany({ where: { hotelId } }),
     prisma.room.findMany({ where: { hotelId } }),
     prisma.bed.findMany({ where: { hotelId } }),
     ensurePaymentMethods(seatId),
+    prisma.organizationStay.findMany({ where: { hotelId }, include: { rooms: true } }),
   ]);
 
-  return { hotel, transactions, bookings, rooms, beds, paymentMethods };
+  return { hotel, transactions, bookings, rooms, beds, paymentMethods, organizationStays };
 }
 
 export async function getShiftForDate(hotelId: string, dateKey: string) {
@@ -46,7 +47,8 @@ export async function buildPreviewReport(
     dateKey,
     ctx.paymentMethods,
     shift ?? { dayAdminName: "", nightAdminName: "" },
-    ctx.beds
+    ctx.beds,
+    ctx.organizationStays
   );
 
   return { preview: true as const, date: dateKey, ...data };

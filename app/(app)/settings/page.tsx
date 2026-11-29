@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Building2, Copy, Check, Link2, X, BedDouble } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useApp } from "@/components/providers/app-data";
 import type { Hotel, StaffMember, UserRole } from "@/lib/types";
 import { PM_COLOR_PRESETS, colorToBg } from "@/lib/color-utils";
@@ -46,7 +47,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
 export default function SettingsPage() {
   const { hotels, staff, session, loading, canManageSettings, refresh, paymentMethods, bookingSources, services, expenses, roomCategories } = useApp();
-  const [sTab, setSTab] = useState<"hotel" | "staff" | "finance" | "system">("hotel");
+  const [sTab, setSTab] = useSectionTab("tab", ["hotel", "staff", "finance", "system"], "hotel");
   const [selHotel, setSelHotel] = useState<Hotel | null>(null);
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [copied, setCopied] = useState("");

@@ -116,7 +116,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: "Слишком много ночей для оплаты" }, { status: 400 });
     }
 
-    const paidThroughDateResolved = paidThroughRaw || paidThroughAfterNights(firstUnpaidKey, nights);
+    const deposit = body.countNightPaid === false && !extrasOnly;
+    if (deposit) nights = 0;
+
+    const paidThroughDateResolved = deposit
+      ? ""
+      : paidThroughRaw || paidThroughAfterNights(firstUnpaidKey, nights);
 
     const extraTxData = (code: StayExtraCode, method: string, amount: number, extra: Partial<Prisma.TransactionUncheckedCreateInput> = {}) =>
       prisma.transaction.create({
@@ -158,13 +163,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const groupId = newPaymentGroupId();
       const nextAmount = contractAfterNightPayment({
         amount: booking.amount,
-        nights,
-        nightsAmount: nightsTotal,
+        nights: deposit ? 0 : nights,
+        nightsAmount: deposit ? 0 : nightsTotal,
         tariffPerNight,
         extrasAmount: extrasSum,
       });
-      const customNote =
-        nights > 0 && nightsTotal !== nights * tariffPerNight ? `Своя цена ${nightsTotal} ₽` : null;
+      const customNote = deposit
+        ? null
+        : nights > 0 && nightsTotal !== nights * tariffPerNight
+          ? `Своя цена ${nightsTotal} ₽`
+          : null;
 
       const { extraParts, nightParts } = allocateStayExtrasFromSplits(splits, extraItems);
       const extraOps = extraParts.map((p) =>
@@ -176,7 +184,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         paidBefore: booking.paid,
         nights,
         prepaidNights: prepaid,
-        extra: [paidThroughNote(paidThroughDateResolved), customNote].filter(Boolean).join(". "),
+        partial: deposit,
+        extra: [deposit ? "" : paidThroughNote(paidThroughDateResolved), customNote].filter(Boolean).join(". "),
         userNote: body.note ?? null,
       });
 
@@ -225,13 +234,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: "Некорректная сумма" }, { status: 400 });
     }
 
-    const validation = extrasOnly
+    const validation = extrasOnly || deposit
       ? {
           ok: true as const,
-          expectedAmount: 0,
+          expectedAmount: extrasOnly ? 0 : amount,
           rule: null,
-          discountPercent: booking.discountPercent ?? 0,
-          discountPerNight: booking.discountPerNight ?? 0,
+          discountPercent: 0,
+          discountPerNight: 0,
         }
       : validatePaymentDiscount({
           rules: discountRules,
@@ -264,24 +273,26 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       channelId = channel.id;
     }
 
-    const paidThroughDate = paidThroughRaw || paidThroughAfterNights(firstUnpaidKey, nights);
+    const paidThroughDate = deposit ? "" : paidThroughRaw || paidThroughAfterNights(firstUnpaidKey, nights);
     const nightsAmount = extrasOnly ? 0 : validation.expectedAmount;
     const nextAmount = contractAfterNightPayment({
       amount: booking.amount,
-      nights: extrasOnly ? 0 : nights,
-      nightsAmount,
+      nights: extrasOnly || deposit ? 0 : nights,
+      nightsAmount: extrasOnly || deposit ? 0 : nightsAmount,
       tariffPerNight,
       extrasAmount: extrasSum,
     });
 
     const appliedRule = validation.rule;
-    const noteDiscount = appliedRule
-      ? `Скидка: ${formatRuleLabel(appliedRule)}`
-      : !extrasOnly && nightsAmount !== nights * tariffPerNight
-        ? `Своя цена ${nightsAmount} ₽`
-        : !useRules && (validation.discountPercent || validation.discountPerNight)
-          ? "Со скидкой"
-          : null;
+    const noteDiscount = deposit
+      ? null
+      : appliedRule
+        ? `Скидка: ${formatRuleLabel(appliedRule)}`
+        : !extrasOnly && nightsAmount !== nights * tariffPerNight
+          ? `Своя цена ${nightsAmount} ₽`
+          : !useRules && (validation.discountPercent || validation.discountPerNight)
+            ? "Со скидкой"
+            : null;
 
     const bookingForNote = { ...booking };
 
@@ -305,7 +316,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             paidBefore: booking.paid,
             nights,
             prepaidNights: prepaid,
-            extra: [paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
+            partial: deposit,
+            extra: [deposit || !paidThroughDate ? "" : paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
             userNote: body.note ?? null,
           }),
           ...(channelId ? { channelId } : {}),

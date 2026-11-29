@@ -100,6 +100,8 @@ export type CheckInPayload = {
   paymentMethod?: string;
   paymentAmount?: number;
   paymentNights?: number;
+  /** false — взнос не закрывает ночь и не меняет договор. */
+  countNightPaid?: boolean;
   paidThroughDate?: string;
   note?: string;
   discountPercent?: number;

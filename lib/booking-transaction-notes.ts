@@ -32,8 +32,17 @@ export function buildAccommodationPaymentNote(
     /** Если переданы, период берётся по числу ночей, а не по сумме ÷ тариф. */
     nights?: number;
     prepaidNights?: number;
+    /** Взнос меньше тарифа: ночь не закрывается. */
+    partial?: boolean;
   }
 ): string {
+  if (options?.partial) {
+    const parts = ["Частичная оплата проживания, ночь не закрыта"];
+    if (options.extra?.trim()) parts.push(options.extra.trim());
+    if (options.userNote?.trim()) parts.push(options.userNote.trim());
+    return parts.join(". ");
+  }
+
   const paidBefore = options?.paidBefore ?? booking.paid;
   const nightly = bookingNightlyRate({ ...booking, paid: paidBefore } as Booking);
   const totalNights = bookingStayNights(booking as Booking);

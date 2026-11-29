@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Table2, StickyNote, Lock } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useApp } from "@/components/providers/app-data";
 import { NotesTablesTab } from "@/components/notes/notes-tables-tab";
 import { NotesCardsTab } from "@/components/notes/notes-cards-tab";
@@ -11,7 +12,7 @@ import type { NoteCard, NotePage } from "@/lib/types";
 
 export default function NotesPage() {
   const { loading, canManageSettings } = useApp();
-  const [tab, setTab] = useState<"tables" | "cards">("tables");
+  const [tab, setTab] = useSectionTab("tab", ["tables", "cards"], "tables");
   const [pages, setPages] = useState<NotePage[]>([]);
   const [cards, setCards] = useState<NoteCard[]>([]);
   const [dataLoading, setDataLoading] = useState(true);

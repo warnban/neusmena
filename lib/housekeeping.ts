@@ -1,7 +1,16 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { HkTaskCategory } from "@/lib/types";
 import { formatDormPlaceLabel } from "@/lib/dorm";
-import { startOfDay, daysBetween } from "@/lib/housekeeping-utils";
+import { startOfDay } from "@/lib/housekeeping-utils";
+import {
+  hasSameGuestContinuation,
+  openTurnoverTaskIdsToCancel,
+  planLinenPlaces,
+  type LinenPlace,
+  type LinenStay,
+  type LinenTask,
+} from "@/lib/linen-cycle";
+import { mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 
 /** Сколько часов убранный номер остаётся в списке уборки */
 export const HK_DONE_VISIBLE_HOURS = 12;
@@ -47,149 +56,279 @@ export function hkTimeNow(): string {
   return new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
-export { startOfDay, daysBetween };
+export { startOfDay };
 
-export type ActiveBookingRow = {
+type Db = PrismaClient | Prisma.TransactionClient;
+
+function linenStayFromBooking(row: {
   id: string;
-  hotelId: string;
+  guestId: string | null;
+  guestName: string;
   roomId: string;
+  bedId: string | null;
   checkIn: Date;
   checkOut: Date;
   status: string;
-};
-
-async function maybeCreateScheduledTask(
-  prisma: PrismaClient,
-  params: {
-    hotelId: string;
-    roomId: string;
-    bedId?: string | null;
-    roomNumber: string;
-    checkIn: Date;
-    anchorBookingId?: string | null;
-    anchorStayId?: string | null;
-    anchorStayRoomId?: string | null;
-  }
-) {
-  const today = startOfDay(new Date());
-  const daysStayed = daysBetween(params.checkIn, today);
-  if (daysStayed < 7) return;
-
-  const openTask = await prisma.hkTask.findFirst({
-    where: {
-      roomId: params.roomId,
-      ...(params.bedId ? { bedId: params.bedId } : { bedId: null }),
-      category: "scheduled",
-      status: { in: ["pending", "in_progress"] },
-    },
-  });
-  if (openTask) return;
-
-  const lastDoneWhere = params.anchorBookingId
-    ? { bookingId: params.anchorBookingId, category: "scheduled" as const, status: "done" as const }
-    : {
-        organizationStayRoomId: params.anchorStayRoomId ?? undefined,
-        category: "scheduled" as const,
-        status: "done" as const,
-      };
-
-  const lastDone = await prisma.hkTask.findFirst({
-    where: lastDoneWhere,
-    orderBy: { createdAt: "desc" },
-  });
-
-  const anchor = lastDone ? lastDone.createdAt : params.checkIn;
-  const daysSinceAnchor = daysBetween(anchor, today);
-  if (daysSinceAnchor < 7) return;
-
-  await prisma.hkTask.create({
-    data: {
-      hotelId: params.hotelId,
-      roomId: params.roomId,
-      bedId: params.bedId ?? null,
-      bookingId: params.anchorBookingId ?? null,
-      organizationStayId: params.anchorStayId ?? null,
-      organizationStayRoomId: params.anchorStayRoomId ?? null,
-      roomNumber: params.roomNumber,
-      type: HK_CATEGORY_TYPES.scheduled,
-      category: "scheduled",
-      assignee: "—",
-      priority: "normal",
-      status: "pending",
-      time: hkTimeNow(),
-      est: "45 мин",
-    },
-  });
+}): LinenStay {
+  return {
+    id: row.id,
+    identity: row.guestId ? `guest:${row.guestId}` : `booking:${row.id}`,
+    name: row.guestName,
+    roomId: row.roomId,
+    bedId: row.bedId,
+    checkIn: mskDateKey(row.checkIn),
+    checkOut: mskDateKey(row.checkOut),
+    occupied: row.status === "checkedin",
+    skipWeekly: false,
+  };
 }
 
-/** Создаёт плановые задачи: раз в 7 дней проживания, не дублируя открытые. */
-export async function syncScheduledCleaning(prisma: PrismaClient, hotelIds: string[]) {
-  const today = startOfDay(new Date());
+function linenTaskFromRow(row: {
+  id: string;
+  roomId: string | null;
+  bedId: string | null;
+  bookingId: string | null;
+  organizationStayRoomId: string | null;
+  category: "checkout" | "relocation" | "scheduled";
+  status: "pending" | "in_progress" | "done";
+  resetsCycle: boolean;
+  dueOn: Date | null;
+  completedAt: Date | null;
+  createdAt: Date;
+}): LinenTask {
+  const completedOn =
+    row.status === "done" ? mskDateKey(row.completedAt ?? row.createdAt) : null;
+  return {
+    id: row.id,
+    roomId: row.roomId,
+    bedId: row.bedId,
+    bookingId: row.bookingId,
+    stayId: row.bookingId ?? row.organizationStayRoomId,
+    category: row.category,
+    status: row.status,
+    resetsCycle: row.resetsCycle,
+    dueOn: row.dueOn ? mskDateKey(row.dueOn) : null,
+    completedOn,
+    createdOn: mskDateKey(row.createdAt),
+  };
+}
 
-  const bookings = await prisma.booking.findMany({
+/** Не ставить перестил выезда, если на это место сразу остаётся тот же гость. */
+export async function sameGuestKeepsBed(
+  db: Db,
+  leaving: { id: string; guestId: string | null; guestName: string; roomId: string; bedId: string | null; checkIn: Date; checkOut: Date }
+): Promise<boolean> {
+  if (!leaving.guestId) return false;
+  const others = await db.booking.findMany({
     where: {
-      hotelId: { in: hotelIds },
-      status: "checkedin",
-      checkOut: { gte: today },
+      id: { not: leaving.id },
+      roomId: leaving.roomId,
+      bedId: leaving.bedId,
+      guestId: leaving.guestId,
+      status: { in: ["new", "confirmed", "checkedin"] },
     },
-    select: {
-      id: true,
-      hotelId: true,
-      roomId: true,
-      bedId: true,
-      checkIn: true,
-      checkOut: true,
-      status: true,
-    },
+    select: { id: true, guestId: true, guestName: true, roomId: true, bedId: true, checkIn: true, checkOut: true, status: true },
   });
+  const stays = [linenStayFromBooking({ ...leaving, status: "checkedin" }), ...others.map((row) => linenStayFromBooking(row))];
+  return hasSameGuestContinuation(stays[0]!, stays);
+}
 
-  for (const b of bookings) {
-    const room = await prisma.room.findUnique({
-      where: { id: b.roomId },
-      select: { number: true },
-    });
-    if (!room) continue;
+/** Снимает невыполненный перестил выезда, если тот же гость заселяется снова. */
+export async function cancelSameGuestTurnover(db: Db, booking: {
+  id: string;
+  guestId: string | null;
+  guestName: string;
+  roomId: string;
+  bedId: string | null;
+  checkIn: Date;
+  checkOut: Date;
+}): Promise<void> {
+  if (!booking.guestId) return;
+  const [others, tasks] = await Promise.all([
+    db.booking.findMany({
+      where: {
+        roomId: booking.roomId,
+        bedId: booking.bedId,
+        guestId: booking.guestId,
+        status: { not: "cancelled" },
+      },
+      select: { id: true, guestId: true, guestName: true, roomId: true, bedId: true, checkIn: true, checkOut: true, status: true },
+    }),
+    db.hkTask.findMany({
+      where: {
+        roomId: booking.roomId,
+        bedId: booking.bedId,
+        status: { in: ["pending", "in_progress"] },
+        category: { in: ["checkout", "relocation"] },
+      },
+    }),
+  ]);
+  const stays = others.map((row) => linenStayFromBooking(row));
+  const incoming = linenStayFromBooking({ ...booking, status: "checkedin" });
+  const ids = openTurnoverTaskIdsToCancel(incoming, stays, tasks.map(linenTaskFromRow));
+  if (ids.length) await db.hkTask.deleteMany({ where: { id: { in: ids } } });
+}
 
-    let roomNumber = room.number;
-    if (b.bedId) {
-      const bed = await prisma.bed.findUnique({ where: { id: b.bedId }, select: { label: true } });
-      if (bed) roomNumber = formatHkPlaceLabel(room.number, bed.label);
+/** Создаёт задачи перестила по койкам: смена жильца и каждые 7 дней. */
+export async function syncScheduledCleaning(prisma: PrismaClient, hotelIds: string[]) {
+  if (!hotelIds.length) return;
+  const today = mskDateKey();
+
+  const [rooms, beds, bookings, orgRooms, tasks] = await Promise.all([
+    prisma.room.findMany({
+      where: { hotelId: { in: hotelIds } },
+      select: { id: true, hotelId: true, number: true, kind: true },
+    }),
+    prisma.bed.findMany({
+      where: { hotelId: { in: hotelIds } },
+      select: { id: true, roomId: true, hotelId: true, label: true },
+    }),
+    prisma.booking.findMany({
+      where: { hotelId: { in: hotelIds }, status: { not: "cancelled" } },
+      select: {
+        id: true,
+        hotelId: true,
+        guestId: true,
+        guestName: true,
+        roomId: true,
+        bedId: true,
+        checkIn: true,
+        checkOut: true,
+        status: true,
+      },
+    }),
+    prisma.organizationStayRoom.findMany({
+      where: { organizationStay: { hotelId: { in: hotelIds }, status: { not: "cancelled" } } },
+      select: {
+        id: true,
+        roomId: true,
+        bedId: true,
+        roomNumber: true,
+        checkIn: true,
+        checkOut: true,
+        status: true,
+        organizationStayId: true,
+        organizationStay: {
+          select: {
+            id: true,
+            hotelId: true,
+            organizationId: true,
+            organization: { select: { name: true, skipWeeklyCleaning: true } },
+          },
+        },
+      },
+    }).catch(() => []),
+    prisma.hkTask.findMany({ where: { hotelId: { in: hotelIds } } }),
+  ]);
+
+  const stays: LinenStay[] = [
+    ...bookings.map((row) => linenStayFromBooking(row)),
+    ...orgRooms.map((row) => ({
+      id: row.id,
+      identity: `org:${row.organizationStay.organizationId}`,
+      name: row.organizationStay.organization.name,
+      roomId: row.roomId,
+      bedId: row.bedId,
+      checkIn: mskDateKey(row.checkIn),
+      checkOut: mskDateKey(row.checkOut),
+      occupied: row.status === "active",
+      skipWeekly: row.organizationStay.organization.skipWeeklyCleaning,
+    })),
+  ];
+  const linenTasks = tasks.map(linenTaskFromRow);
+  const roomById = new Map(rooms.map((room) => [room.id, room]));
+  const places: (LinenPlace & { hotelId: string })[] = [];
+  for (const room of rooms) {
+    if (room.kind === "dorm") {
+      for (const bed of beds.filter((item) => item.roomId === room.id)) {
+        places.push({
+          roomId: room.id,
+          bedId: bed.id,
+          hotelId: room.hotelId,
+          label: formatHkPlaceLabel(room.number, bed.label),
+        });
+      }
+    } else {
+      places.push({ roomId: room.id, bedId: null, hotelId: room.hotelId, label: room.number });
     }
-
-    await maybeCreateScheduledTask(prisma, {
-      hotelId: b.hotelId,
-      roomId: b.roomId,
-      bedId: b.bedId,
-      roomNumber,
-      checkIn: b.checkIn,
-      anchorBookingId: b.id,
-    });
   }
 
-  const orgRooms = await prisma.organizationStayRoom.findMany({
-    where: {
-      status: "active",
-      checkOut: { gte: today },
-      organizationStay: {
-        hotelId: { in: hotelIds },
-        status: "active",
-        organization: { skipWeeklyCleaning: false },
+  const plans = planLinenPlaces(places, stays, linenTasks, today);
+  const autoTypes = new Set<string>([HK_CATEGORY_TYPES.checkout, HK_CATEGORY_TYPES.scheduled]);
+  for (const plan of plans) {
+    const wanted = plan.need?.kind === "scheduled" ? "scheduled" : plan.need ? "checkout" : null;
+    const openAuto = tasks.filter(
+      (task) =>
+        (plan.bedId ? task.bedId === plan.bedId : !task.bedId && task.roomId === plan.roomId) &&
+        (task.status === "pending" || task.status === "in_progress") &&
+        autoTypes.has(task.type)
+    );
+    const drop = plan.occupantName ? openAuto.filter((task) => task.category !== wanted) : [];
+    if (drop.length) {
+      await prisma.hkTask.deleteMany({ where: { id: { in: drop.map((task) => task.id) } } });
+    }
+    const manualOpen = tasks.some(
+      (task) =>
+        (plan.bedId ? task.bedId === plan.bedId : !task.bedId && task.roomId === plan.roomId) &&
+        (task.status === "pending" || task.status === "in_progress") &&
+        !autoTypes.has(task.type)
+    );
+    const kept = openAuto.length - drop.length;
+    const keepId = openAuto.find((task) => task.category === wanted)?.id;
+    if (wanted && plan.occupantName && keepId) {
+      await prisma.hkTask.deleteMany({
+        where: {
+          roomId: plan.roomId,
+          bedId: plan.bedId,
+          status: { in: ["pending", "in_progress"] },
+          category: wanted,
+          type: { in: Array.from(autoTypes) },
+          id: { not: keepId },
+        },
+      });
+    }
+    if (!plan.need || kept > 0 || manualOpen) continue;
+    const already = await prisma.hkTask.findFirst({
+      where: {
+        roomId: plan.roomId,
+        bedId: plan.bedId,
+        status: { in: ["pending", "in_progress"] },
+        category: wanted ?? undefined,
+        type: { in: Array.from(autoTypes) },
       },
-    },
-    include: {
-      room: { select: { number: true } },
-      organizationStay: { select: { id: true, hotelId: true } },
-    },
-  });
-
-  for (const sr of orgRooms) {
-    await maybeCreateScheduledTask(prisma, {
-      hotelId: sr.organizationStay.hotelId,
-      roomId: sr.roomId,
-      roomNumber: sr.roomNumber || sr.room.number,
-      checkIn: sr.checkIn,
-      anchorStayId: sr.organizationStay.id,
-      anchorStayRoomId: sr.id,
+      select: { id: true },
+    });
+    if (already) continue;
+    const hotelId = places.find((item) => item.roomId === plan.roomId && item.bedId === plan.bedId)?.hotelId;
+    const room = roomById.get(plan.roomId);
+    if (!hotelId || !room) continue;
+    const turnover = plan.need.kind === "turnover";
+    const linked = turnover
+      ? stays.find((stay) => stay.id === plan.turnoverStayId)
+      : stays.find(
+          (stay) => stay.occupied && stay.roomId === plan.roomId && (stay.bedId ?? null) === plan.bedId
+        );
+    const orgStay = orgRooms.find((row) => row.id === linked?.id);
+    const guestStay = linked && !orgStay ? linked : null;
+    await prisma.hkTask.create({
+      data: {
+        hotelId,
+        roomId: plan.roomId,
+        bedId: plan.bedId,
+        bookingId: guestStay?.id ?? null,
+        organizationStayId: orgStay?.organizationStayId ?? null,
+        organizationStayRoomId: orgStay?.id ?? null,
+        roomNumber: plan.label,
+        type: turnover || plan.need.kind === "departure" ? HK_CATEGORY_TYPES.checkout : HK_CATEGORY_TYPES.scheduled,
+        category: turnover || plan.need.kind === "departure" ? "checkout" : "scheduled",
+        assignee: "—",
+        priority: turnover ? "high" : "normal",
+        status: "pending",
+        time: hkTimeNow(),
+        est: turnover ? "60 мин" : "45 мин",
+        dueOn: parseMskDateKey(plan.need.dueOn),
+        resetsCycle: true,
+      },
     });
   }
 }

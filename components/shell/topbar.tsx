@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Bell, X } from "lucide-react";
+import { ArrowLeft, Search, Bell, X } from "lucide-react";
+import { useNavHistory } from "@/components/shell/nav-history";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { HamsterModeToggle } from "@/components/hamster/hamster-mode-toggle";
 import { BOOKING_ST } from "@/lib/constants";
@@ -12,6 +13,21 @@ interface SearchResult {
   guests: { id: string; name: string; phone: string; isForeigner: boolean }[];
   bookings: { id: string; guestName: string; status: string; checkIn: string; checkOut: string }[];
   rooms: { id: string; number: string; category: string; status: string; hotelId: string }[];
+}
+
+function HistoryBack() {
+  const { back, backLabel } = useNavHistory();
+  if (!back || !backLabel) return null;
+  return (
+    <button
+      type="button"
+      onClick={back}
+      className="inline-flex items-center gap-1 max-w-full text-[12px] font-semibold text-primary hover:underline mb-0.5"
+    >
+      <ArrowLeft size={14} className="flex-shrink-0" />
+      <span className="truncate">{backLabel}</span>
+    </button>
+  );
 }
 
 export function TopBar({
@@ -119,6 +135,7 @@ export function TopBar({
     <div className="bg-card px-4 md:px-6 py-3 flex-shrink-0 border-b border-border sticky top-0 z-30">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="min-w-0 flex-1">
+          <HistoryBack />
           <h1 className="font-display text-[19px] font-semibold text-foreground truncate leading-tight">{title}</h1>
           {subtitle && <p className="text-[12px] text-muted-foreground mt-0.5 truncate">{subtitle}</p>}
         </div>

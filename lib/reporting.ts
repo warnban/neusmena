@@ -1,5 +1,5 @@
 import type { Bed, Booking, OrganizationStay, Room, Transaction } from "@/lib/types";
-import { sellableUnits } from "@/lib/occupancy-capacity";
+import { sellableUnits, countOccupiedNights, occupancySpans, type OccupancyOrganizationStay } from "@/lib/occupancy-capacity";
 import {
   isExpenseType,
   isTransactionRecognized,
@@ -33,9 +33,6 @@ export interface MonthStats {
   revpar: number;
 }
 
-/** Отрезок проживания одной единицы (номер или койка) в ключах МСК; checkOut не включается. */
-type StaySpan = { checkIn: string; checkOut: string };
-
 function dayIndex(key: string): number {
   return Math.round(parseMskDateKey(key).getTime() / MS_DAY);
 }
@@ -52,32 +49,16 @@ function monthSpan(year: number, month: number): { from: string; to: string; day
   return { from, to, days: Math.max(0, dayIndex(to) - dayIndex(from)) };
 }
 
-/** Фактически прожитые ночи: только заселённые/выехавшие брони и номера организаций. */
-function staySpans(bookings: Booking[], organizationStays: OrganizationStay[]): StaySpan[] {
-  const spans: StaySpan[] = [];
-  for (const b of bookings) {
-    if (b.status !== "checkedin" && b.status !== "checkedout") continue;
-    const left = b.status === "checkedout" && b.checkedOutAt ? new Date(b.checkedOutAt) : b.checkOut;
-    spans.push({ checkIn: mskDateKey(b.checkIn), checkOut: mskDateKey(left < b.checkOut ? left : b.checkOut) });
-  }
-  for (const stay of organizationStays) {
-    if (stay.status === "cancelled") continue;
-    for (const r of stay.rooms) {
-      const out = r.checkedOutAt && r.checkedOutAt < r.checkOut ? r.checkedOutAt : r.checkOut;
-      spans.push({ checkIn: mskDateKey(r.checkIn), checkOut: mskDateKey(out) });
-    }
-  }
-  return spans;
-}
-
-export function countSoldNights(spans: StaySpan[], from: string, to: string): number {
-  let nights = 0;
-  for (const s of spans) {
-    const start = s.checkIn > from ? s.checkIn : from;
-    const end = s.checkOut < to ? s.checkOut : to;
-    if (end > start) nights += dayIndex(end) - dayIndex(start);
-  }
-  return nights;
+/** Ночи по неотменённым броням (в том числе без заезда) и размещениям организаций. */
+function soldNightsInRange(
+  bookings: Booking[],
+  organizationStays: OccupancyOrganizationStay[],
+  rooms: Room[],
+  beds: Bed[],
+  from: string,
+  to: string
+): number {
+  return countOccupiedNights(occupancySpans(bookings, organizationStays, rooms, beds), from, to);
 }
 
 function roomRevenueInMonth(
@@ -107,7 +88,7 @@ export function calcMonthStats(
 ): MonthStats {
   const { from, to, days } = monthSpan(year, month);
   const availableNights = sellableUnits(rooms, beds) * days;
-  const soldNights = countSoldNights(staySpans(bookings, organizationStays), from, to);
+  const soldNights = soldNightsInRange(bookings, organizationStays, rooms, beds, from, to);
   const roomRevenue = roomRevenueInMonth(transactions, bookings, year, month);
 
   const occupancy =

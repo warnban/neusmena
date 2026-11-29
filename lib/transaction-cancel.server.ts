@@ -55,6 +55,7 @@ export async function cancelTransaction(
           where: { bookingId: tx.bookingId, category: ACCOMMODATION, cancelledAt: null },
         });
         const nights = Math.max(0, tx.paymentNights ?? 0);
+        const partialDeposit = tx.paymentNights === 0 && !tx.stayExtra;
         const tariff = stay
           ? unpaidNightTariff({
               amount: stay.amount,
@@ -77,16 +78,18 @@ export async function cancelTransaction(
             : 0;
         const reopen = !tx.stayExtra && nights > 0 && othersInGroup === 0;
         const nextAmount = stay
-          ? tx.stayExtra
-            ? Math.max(0, stay.amount - tx.amount)
-            : reopen
-              ? contractAfterReopeningNights({
-                  amount: stay.amount,
-                  releasedAmount: tx.amount,
-                  nights,
-                  tariffPerNight: tariff,
-                })
-              : Math.max(0, stay.amount - tx.amount)
+          ? partialDeposit
+            ? stay.amount
+            : tx.stayExtra
+              ? Math.max(0, stay.amount - tx.amount)
+              : reopen
+                ? contractAfterReopeningNights({
+                    amount: stay.amount,
+                    releasedAmount: tx.amount,
+                    nights,
+                    tariffPerNight: tariff,
+                  })
+                : Math.max(0, stay.amount - tx.amount)
           : booking.amount;
         await db.booking.update({
           where: { id: tx.bookingId },

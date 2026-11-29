@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Search, Building2, Plus, Edit2, Upload, Eye, X, FileText, CreditCard,
-  Home, PanelRightClose, Trash2,
+  Home, Trash2,
 } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
+import { BackRow } from "@/components/shell/back-row";
 import { TableSkeleton } from "@/components/ui/primitives";
 import { useApp } from "@/components/providers/app-data";
 import { Modal } from "@/components/ui/modal";
@@ -344,11 +345,7 @@ export default function OrganizationsPage() {
             </div>
           ) : (
             <div className="max-w-3xl mx-auto space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <button type="button" onClick={() => setSelected(null)} className="md:hidden flex items-center gap-1 text-[12px] font-semibold text-primary mb-1">
-                  <PanelRightClose size={14} /> К списку
-                </button>
-              </div>
+              <BackRow onClick={() => setSelected(null)} label="К списку" />
 
               <div className="bg-card rounded-xl p-5 border border-border">
                 <div className="flex items-start justify-between gap-3">

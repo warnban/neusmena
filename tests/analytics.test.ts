@@ -59,12 +59,22 @@ describe("buildMonthTable", () => {
       tx({ paymentMethod: "ota", amount: 7000 }),
       tx({ date: new Date("2025-04-02T09:00:00Z"), amount: 6000 }),
     ];
-    const rows = buildMonthTable(txs, [], [march, april], ["cash", "ota"]);
+    const rows = buildMonthTable(txs, [], [march, april], ["cash"]);
     const byId = Object.fromEntries(rows.map((r) => [r.id, r.values]));
     expect(byId["income-total"]).toEqual([5300, 6000]);
     expect(byId["income-accommodation"]).toEqual([5000, 6000]);
     expect(byId["expense-encashment"]).toEqual([2000, 0]);
     expect(byId["balance"]).toEqual([3300, 6000]);
+  });
+
+  it("включает OTA, если способ выбран", () => {
+    const txs = [
+      tx({ amount: 5000 }),
+      tx({ paymentMethod: "ota", amount: 7000 }),
+    ];
+    const rows = buildMonthTable(txs, [], [march], ["cash", "ota"]);
+    const income = rows.find((r) => r.id === "income-total");
+    expect(income?.values).toEqual([12000]);
   });
 
   it("месяц определяется по МСК: 31-е 22:00 UTC — уже следующий месяц", () => {
@@ -86,7 +96,7 @@ describe("buildMonthTable", () => {
 describe("calcMonthStats", () => {
   const rooms = [{ id: "r1", hotelId: "h1", kind: "room" }, { id: "r2", hotelId: "h1", kind: "room" }] as unknown as Room[];
 
-  it("считает только фактически прожитые ночи и номера организаций", () => {
+  it("считает неотменённые брони без заезда и номера организаций", () => {
     const bookings = [
       booking({}),
       booking({ status: "confirmed", roomId: "r2" }),
@@ -115,8 +125,8 @@ describe("calcMonthStats", () => {
     ] as unknown as OrganizationStay[];
 
     const stats = calcMonthStats([tx({ amount: 8000 })], bookings, rooms, 2025, 2, [], org);
-    expect(stats.soldNights).toBe(3 + 2 + 4);
+    expect(stats.soldNights).toBe(3 + 3 + 2 + 4);
     expect(stats.availableNights).toBe(62);
-    expect(stats.adr).toBe(Math.round(8000 / 9));
+    expect(stats.adr).toBe(Math.round(8000 / 12));
   });
 });

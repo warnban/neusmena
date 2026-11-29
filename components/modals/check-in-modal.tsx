@@ -71,6 +71,24 @@ export function CheckInModal({
   }, [booking.id]);
 
   const nights = dayDiff(booking.checkIn, booking.checkOut);
+  const savedPassport = guest ? [guest.docSeries, guest.docNumber].filter(Boolean).join(" ").trim() : "";
+  const passportScans = (guest?.documents ?? [])
+    .filter((d) => d.type === "passport" && d.filePath)
+    .sort((a, b) => (b.uploadedAt || "").localeCompare(a.uploadedAt || ""));
+  const earlierStays = guest
+    ? bookings.filter((b) => b.guestId === guest.id && b.id !== booking.id && b.status !== "cancelled").length
+    : 0;
+  const passportKey = (series: string, number: string) =>
+    `${series.replace(/\s/g, "")}|${number.replace(/\s/g, "")}`.toLowerCase();
+  const otherPassportGuest =
+    guest && form.docNumber.trim().length >= 4
+      ? guests.find(
+          (g) =>
+            g.id !== guest.id &&
+            g.docNumber.trim().length >= 4 &&
+            passportKey(g.docSeries, g.docNumber) === passportKey(form.docSeries, form.docNumber)
+        )
+      : undefined;
   const displayGuestName = useMemo(() => formDisplayName(form) || guest?.name || "", [form, guest?.name]);
   const deadline = useMemo(
     () => guest?.migRegDeadline || migRegDeadlineFrom(booking.checkIn),
@@ -174,6 +192,39 @@ export function CheckInModal({
                   <strong>Форма №5</strong> — заполняется при заселении. Основание: ПП РФ №1611.
                 </div>
               </div>
+              {(savedPassport || passportScans.length > 0) && (
+                <div className="flex items-start gap-3 p-3.5 rounded-xl text-[12px] bg-success/10 border border-success/30">
+                  <ShieldCheck size={16} className="text-success mt-0.5 flex-shrink-0" />
+                  <div className="text-foreground min-w-0">
+                    <p className="font-bold">Паспорт гостя уже есть в базе</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {savedPassport || "Скан сохранён"}
+                      {earlierStays > 0 ? ` · ранее проживаний: ${earlierStays}` : ""}
+                      . Можно не сканировать заново.
+                    </p>
+                    {passportScans[0]?.filePath && (
+                      <a
+                        href={passportScans[0].filePath}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block mt-1 font-semibold text-primary hover:underline"
+                      >
+                        Открыть скан
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+              {otherPassportGuest && (
+                <div className="flex items-start gap-3 p-3.5 rounded-xl text-[12px] bg-warning/10 border border-warning/30">
+                  <AlertTriangle size={16} className="text-warning mt-0.5 flex-shrink-0" />
+                  <p className="text-foreground">
+                    Такой паспорт уже записан у гостя <b>{otherPassportGuest.name}</b>
+                    {otherPassportGuest.visits > 0 ? ` · ${otherPassportGuest.visits} визит(ов)` : ""}.
+                    Проверьте, что заселяете нужную карточку.
+                  </p>
+                </div>
+              )}
               <DocumentScanUpload
                 guestId={guest.id}
                 guestIsForeigner={effectiveForeigner}

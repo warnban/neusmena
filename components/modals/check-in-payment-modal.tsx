@@ -78,6 +78,7 @@ export function CheckInPaymentModal({
                 paymentMethod: payload.paymentMethod,
                 paymentAmount: payload.amount,
                 paymentNights: payload.nights,
+                countNightPaid: payload.countNightPaid,
                 paidThroughDate: payload.paidThroughDate,
                 note: payload.note,
                 channelId: payload.channelId,

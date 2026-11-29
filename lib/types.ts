@@ -411,6 +411,7 @@ export interface HkTask {
   id: string;
   hotelId: string;
   roomId?: string | null;
+  bedId?: string | null;
   bookingId?: string | null;
   organizationStayId?: string | null;
   organizationStayRoomId?: string | null;
@@ -422,6 +423,8 @@ export interface HkTask {
   status: HkTaskStatus;
   time: string;
   est: string;
+  dueOn?: string | null;
+  resetsCycle?: boolean;
   createdAt?: string;
   completedAt?: string | null;
   updatedAt?: string;

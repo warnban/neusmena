@@ -991,6 +991,10 @@ model HkTask {
   status     HkTaskStatus    @default(pending)
   time       String          @default("")
   est        String          @default("")
+  /// День, на который назначен перестил (МСК, полночь UTC).
+  dueOn      DateTime?
+  /// Выполнение сдвигает следующие 7 дней. Внеплановый может быть без сдвига.
+  resetsCycle Boolean       @default(true)
   completedAt DateTime?
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt

@@ -30,6 +30,9 @@ import { Select } from "@/components/ui/select";
 
 type Mode = "pair" | "trend";
 
+/** Кнопку «Динамика» не показываем. Режим в коде остаётся. */
+const SHOW_TREND_MODE = false;
+
 const isExpenseKind = (kind: ComparisonRowKind) => kind === "expense-total" || kind === "expense-cat";
 
 function changeTone(kind: ComparisonRowKind, diff: number): string {
@@ -123,10 +126,7 @@ export function MonthComparisonPanel({
     () => buildMonthOptions(36).map((m) => ({ value: monthKeyToString(m), label: monthLabel(m) })),
     []
   );
-  const pmEntries = useMemo(
-    () => Object.entries(pmConfig).filter(([code]) => code !== OTA_PAYMENT_CODE),
-    [pmConfig]
-  );
+  const pmEntries = useMemo(() => Object.entries(pmConfig), [pmConfig]);
   const pmCodesKey = pmEntries.map(([code]) => code).join(",");
 
   const scopedTx = useMemo(
@@ -191,7 +191,7 @@ export function MonthComparisonPanel({
         method: activePmCodes.length === 1 ? activePmCodes[0] : "all",
         dateFrom: range.from,
         dateTo: range.to,
-        excludeOta: true,
+        excludeOta: !activePmCodes.includes(OTA_PAYMENT_CODE),
       });
     };
   }
@@ -244,6 +244,7 @@ export function MonthComparisonPanel({
         <p className="text-[12px] text-muted-foreground">
           Отель: <span className="font-bold text-foreground">{hotelName}</span>
         </p>
+        {SHOW_TREND_MODE && (
         <div className="flex rounded-lg border border-border overflow-hidden text-[12px] font-bold">
           {([["pair", "Два месяца"], ["trend", "Динамика"]] as const).map(([id, label]) => (
             <button
@@ -256,6 +257,7 @@ export function MonthComparisonPanel({
             </button>
           ))}
         </div>
+        )}
       </div>
 
       {mode === "pair" ? (

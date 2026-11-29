@@ -1,5 +1,5 @@
 import type { Bed, Booking, Room, RoomStatus } from "@/lib/types";
-import { parseMskDateKey } from "@/lib/msk-time";
+import { mskAddDays, mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 
 const LIVE_OCCUPIED_STATUSES: RoomStatus[] = ["occupied", "checkin", "checkout"];
 
@@ -22,20 +22,108 @@ export function sellableUnits(rooms: Room[], beds: Bed[] = []): number {
   }, 0);
 }
 
-export function isActiveBookingOnDate(booking: Booking, date: Date): boolean {
-  return (
-    booking.status !== "cancelled" &&
-    booking.checkIn <= date &&
-    booking.checkOut > date &&
-    (booking.status === "checkedin" ||
-      booking.status === "confirmed" ||
-      booking.status === "new")
-  );
+const MS_DAY = 86_400_000;
+
+function dayIndex(key: string): number {
+  return Math.round(parseMskDateKey(key).getTime() / MS_DAY);
 }
 
-/** Занятые единицы на дату: каждая активная бронь = 1 место (номер или койка). */
+function asDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function stayEndKey(checkIn: Date | string, checkOut: Date | string, actualOut?: Date | string | null): string {
+  const planned = mskDateKey(asDate(checkOut));
+  if (!actualOut) return planned;
+  const actual = mskDateKey(asDate(actualOut));
+  if (actual >= planned) return planned;
+  const start = mskDateKey(asDate(checkIn));
+  return actual < start ? start : actual;
+}
+
+export type OccupancyOrganizationStay = {
+  status: string;
+  hotelId: string;
+  rooms: {
+    roomId: string;
+    bedId?: string | null;
+    checkIn: Date | string;
+    checkOut: Date | string;
+    checkedOutAt?: Date | string | null;
+  }[];
+};
+
+function unitsForOrgPlace(roomStay: OccupancyOrganizationStay["rooms"][number], rooms: Room[], beds: Bed[]): number {
+  if (roomStay.bedId) return 1;
+  const room = rooms.find((item) => item.id === roomStay.roomId);
+  if (room?.kind !== "dorm") return 1;
+  const count = beds.filter((bed) => bed.roomId === room.id).length;
+  return count > 0 ? count : 1;
+}
+
+export type OccupancySpan = { checkIn: string; checkOut: string; units: number };
+
+/** Неотменённые брони и размещения организаций. Выезд раньше плана обрезает ночи. */
+export function occupancySpans(
+  bookings: Booking[],
+  organizationStays: OccupancyOrganizationStay[] = [],
+  rooms: Room[] = [],
+  beds: Bed[] = []
+): OccupancySpan[] {
+  const spans: OccupancySpan[] = [];
+  for (const booking of bookings) {
+    if (booking.status === "cancelled") continue;
+    const checkIn = mskDateKey(asDate(booking.checkIn));
+    const checkOut = stayEndKey(
+      booking.checkIn,
+      booking.checkOut,
+      booking.status === "checkedout" ? booking.checkedOutAt : null
+    );
+    if (checkOut > checkIn) spans.push({ checkIn, checkOut, units: 1 });
+  }
+  for (const stay of organizationStays) {
+    if (stay.status === "cancelled") continue;
+    for (const roomStay of stay.rooms) {
+      const checkIn = mskDateKey(asDate(roomStay.checkIn));
+      const checkOut = stayEndKey(roomStay.checkIn, roomStay.checkOut, roomStay.checkedOutAt);
+      if (checkOut <= checkIn) continue;
+      spans.push({ checkIn, checkOut, units: unitsForOrgPlace(roomStay, rooms, beds) });
+    }
+  }
+  return spans;
+}
+
+export function countOccupiedNights(spans: OccupancySpan[], from: string, to: string): number {
+  let nights = 0;
+  for (const span of spans) {
+    const start = span.checkIn > from ? span.checkIn : from;
+    const end = span.checkOut < to ? span.checkOut : to;
+    if (end > start) nights += (dayIndex(end) - dayIndex(start)) * span.units;
+  }
+  return nights;
+}
+
+export function occupancyOnDate(
+  bookings: Booking[],
+  rooms: Room[],
+  beds: Bed[],
+  date: Date | string,
+  organizationStays: OccupancyOrganizationStay[] = []
+): { occupied: number; capacity: number; pct: number } {
+  const key = typeof date === "string" ? date : mskDateKey(date);
+  const capacity = sellableUnits(rooms, beds);
+  const occupied = countOccupiedNights(occupancySpans(bookings, organizationStays, rooms, beds), key, mskAddDays(key, 1));
+  const pct = capacity > 0 ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
+  return { occupied, capacity, pct };
+}
+
+export function isActiveBookingOnDate(booking: Booking, date: Date): boolean {
+  return countOccupiedUnits([booking], date) > 0;
+}
+
+/** Занятые единицы на дату: неотменённая бронь на эту ночь, ещё без заезда тоже. */
 export function countOccupiedUnits(bookings: Booking[], date: Date): number {
-  return bookings.filter((b) => isActiveBookingOnDate(b, date)).length;
+  return occupancyOnDate(bookings, [], [], date).occupied;
 }
 
 export function calcOccupancyPct(
@@ -44,10 +132,7 @@ export function calcOccupancyPct(
   beds: Bed[],
   date: Date
 ): number {
-  const capacity = sellableUnits(rooms, beds);
-  if (capacity <= 0) return 0;
-  const occupied = countOccupiedUnits(bookings, date);
-  return Math.round((occupied / capacity) * 100);
+  return occupancyOnDate(bookings, rooms, beds, date).pct;
 }
 
 export function calcOccupancyPctByDateKey(
@@ -56,7 +141,7 @@ export function calcOccupancyPctByDateKey(
   beds: Bed[],
   dateKey: string
 ): number {
-  return calcOccupancyPct(bookings, rooms, beds, parseMskDateKey(dateKey));
+  return occupancyOnDate(bookings, rooms, beds, dateKey).pct;
 }
 
 export function occupancySnapshot(
@@ -65,10 +150,7 @@ export function occupancySnapshot(
   beds: Bed[],
   date: Date = new Date()
 ): { occupied: number; capacity: number; pct: number } {
-  const capacity = sellableUnits(rooms, beds);
-  const occupied = countOccupiedUnits(bookings, date);
-  const pct = capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
-  return { occupied, capacity, pct };
+  return occupancyOnDate(bookings, rooms, beds, date);
 }
 
 /** Занятые единицы «прямо сейчас» по статусам номеров и коек. */

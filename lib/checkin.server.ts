@@ -40,9 +40,9 @@ import {
   paidThroughNote,
   prepaidNights,
 } from "@/lib/booking-payment-due";
-import { mskDateKey, mskNightDiff } from "@/lib/msk-time";
+import { mskDateKey, mskNightDiff, parseMskDateKey } from "@/lib/msk-time";
 import { setBedStatus } from "@/lib/dorm.server";
-import { HK_CATEGORY_TYPES, hkTimeNow, formatHkPlaceLabel } from "@/lib/housekeeping";
+import { HK_CATEGORY_TYPES, hkTimeNow, formatHkPlaceLabel, sameGuestKeepsBed, cancelSameGuestTurnover } from "@/lib/housekeeping";
 import type { CheckInPayload } from "@/lib/assistant/types";
 
 export type PerformCheckInInput = CheckInPayload & {
@@ -142,6 +142,9 @@ export async function performCheckIn(
     }
   }
 
+  const deposit = input.countNightPaid === false && !input.skipPayment && !extrasOnly;
+  if (deposit) paymentNights = 0;
+
   if (!input.skipPayment && !extrasOnly && paymentAmount <= 0) {
     return { ok: false, error: "Укажите сумму оплаты" };
   }
@@ -172,6 +175,9 @@ export async function performCheckIn(
     paymentGroupId = newPaymentGroupId();
   } else if (extrasOnly) {
     payNow = extras.sum;
+  } else if (deposit) {
+    nightsAmount = paymentAmount;
+    payNow = nightsAmount + extras.sum;
   } else if (!input.skipPayment && paymentAmount > 0) {
     const validation = validatePaymentDiscount({
       rules: discountRules,
@@ -198,8 +204,8 @@ export async function performCheckIn(
     ? booking.amount
     : contractAfterNightPayment({
         amount: booking.amount,
-        nights: extrasOnly || input.skipPayment ? 0 : paymentNights,
-        nightsAmount,
+        nights: extrasOnly || input.skipPayment || deposit ? 0 : paymentNights,
+        nightsAmount: deposit ? 0 : nightsAmount,
         tariffPerNight,
         extrasAmount: extras.sum,
       });
@@ -255,14 +261,16 @@ export async function performCheckIn(
 
   const paidThroughDate = paidThroughRaw || paidThroughAfterNights(firstUnpaidKey, paymentNights);
 
-  const appliedRule = appliedRuleId ? discountRules.find((r) => r.id === appliedRuleId) : null;
-  const noteDiscount = appliedRule
-    ? `Скидка: ${formatRuleLabel(appliedRule)}`
-    : nightsAmount > 0 && nightsAmount !== paymentNights * tariffPerNight
-      ? `Своя цена ${nightsAmount} ₽`
-      : !useRules && (appliedPct || appliedPerNight)
-        ? "Заселение со скидкой"
-        : null;
+  const appliedRule = deposit ? null : appliedRuleId ? discountRules.find((r) => r.id === appliedRuleId) : null;
+  const noteDiscount = deposit
+    ? null
+    : appliedRule
+      ? `Скидка: ${formatRuleLabel(appliedRule)}`
+      : nightsAmount > 0 && nightsAmount !== paymentNights * tariffPerNight
+        ? `Своя цена ${nightsAmount} ₽`
+        : !useRules && (appliedPct || appliedPerNight)
+          ? "Заселение со скидкой"
+          : null;
 
   const bookingForNote = { ...booking };
 
@@ -337,7 +345,8 @@ export async function performCheckIn(
       paidBefore: booking.paid,
       nights: paymentNights,
       prepaidNights: prepaid,
-      extra: [paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
+      partial: deposit,
+      extra: [deposit ? "" : paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
       userNote: input.note ?? null,
     });
     nightParts.forEach((part, i) => {
@@ -390,7 +399,8 @@ export async function performCheckIn(
             paidBefore: booking.paid,
             nights: paymentNights,
             prepaidNights: prepaid,
-            extra: [paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
+            partial: deposit,
+            extra: [deposit ? "" : paidThroughNote(paidThroughDate), noteDiscount].filter(Boolean).join(". "),
             userNote: input.note ?? null,
           }),
           ...(channelId ? { channelId } : {}),
@@ -403,6 +413,15 @@ export async function performCheckIn(
   if (booking.bedId) {
     await setBedStatus(booking.bedId, "occupied");
   }
+  await cancelSameGuestTurnover(prisma, {
+    id: booking.id,
+    guestId: booking.guestId,
+    guestName: booking.guestName,
+    roomId: booking.roomId,
+    bedId: booking.bedId,
+    checkIn: booking.checkIn,
+    checkOut: booking.checkOut,
+  });
 
   return { ok: true, amount: nextAmount, paid: booking.paid + payNow, guestId: guest.id };
 }
@@ -455,6 +474,15 @@ export async function performCheckout(
   }
   const bed = booking.bedId ? await prisma.bed.findUnique({ where: { id: booking.bedId } }) : null;
   const roomNumber = bed ? formatHkPlaceLabel(booking.room.number, bed.label) : booking.room.number;
+  const keepsBed = await sameGuestKeepsBed(prisma, {
+    id: booking.id,
+    guestId: booking.guestId,
+    guestName: booking.guestName,
+    roomId: booking.roomId,
+    bedId: booking.bedId,
+    checkIn: booking.checkIn,
+    checkOut: booking.checkOut,
+  });
 
   const checkedOut = await prisma.$transaction(async (tx) => {
     const moved = await tx.booking.updateMany({
@@ -462,30 +490,43 @@ export async function performCheckout(
       data: { status: "checkedout", checkedOutAt: new Date() },
     });
     if (moved.count !== 1) return false;
-    if (!booking.bedId) {
+    if (!keepsBed && !booking.bedId) {
       await tx.room.update({ where: { id: booking.roomId }, data: { status: "cleaning" } });
     }
-    await tx.hkTask.create({
-      data: {
-        hotelId: booking.hotelId,
-        roomId: booking.roomId,
-        bedId: booking.bedId,
-        bookingId: booking.id,
-        roomNumber,
-        type: HK_CATEGORY_TYPES.checkout,
-        category: "checkout",
-        assignee: "—",
-        priority: "high",
-        status: "pending",
-        time: hkTimeNow(),
-        est: "60 мин",
-      },
-    });
+    const alreadyQueued = keepsBed
+      ? null
+      : await tx.hkTask.findFirst({
+          where: {
+            roomId: booking.roomId,
+            bedId: booking.bedId,
+            status: { in: ["pending", "in_progress"] },
+          },
+        });
+    if (!keepsBed && !alreadyQueued) {
+      await tx.hkTask.create({
+        data: {
+          hotelId: booking.hotelId,
+          roomId: booking.roomId,
+          bedId: booking.bedId,
+          bookingId: booking.id,
+          roomNumber,
+          type: HK_CATEGORY_TYPES.checkout,
+          category: "checkout",
+          assignee: "—",
+          priority: "high",
+          status: "pending",
+          time: hkTimeNow(),
+          est: "60 мин",
+          dueOn: parseMskDateKey(mskDateKey()),
+          resetsCycle: true,
+        },
+      });
+    }
     return true;
   });
   if (!checkedOut) return { ok: false, status: 409, error: "Гость уже выселен" };
 
-  if (booking.bedId) {
+  if (!keepsBed && booking.bedId) {
     await setBedStatus(booking.bedId, "cleaning");
   }
 

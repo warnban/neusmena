@@ -6,7 +6,7 @@ import { Icon } from "@/components/icon";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/select";
 import { TransactionDetailSheet } from "@/components/reports/transaction-detail-sheet";
-import { CreateTransactionSheet } from "@/components/reports/create-transaction-sheet";
+import { SaleModal } from "@/components/modals/sale-modal";
 import { money } from "@/lib/format";
 import { expenseAmount, isExpenseType, isOtaPayment, revenueAmount } from "@/lib/finance";
 import { txCategoryLabel } from "@/lib/tx-categories";
@@ -545,16 +545,7 @@ export function TransactionsPanel({
         onUpdated={onRefresh}
       />
 
-      <CreateTransactionSheet
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        hotels={hotels}
-        hotelId={hotelId}
-        pmConfig={pmConfig}
-        transactionCategories={transactionCategories}
-        canManageSettings={canManageSettings}
-        onCreated={onRefresh}
-      />
+      {showCreate && <SaleModal onClose={() => setShowCreate(false)} />}
     </>
   );
 }

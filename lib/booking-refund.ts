@@ -68,6 +68,9 @@ export async function loadRefundContext(bookingId: string, hotelId: string, seat
   // Смежные (split) части одного платежа: nights одинаковые у всех, суммы разные.
   // При построении payment slices слепляем их в одну запись: nights один раз,
   // amount — сумма частей, dominant paymentMethod и скидки — из первой части.
+  let partialCash = 0;
+  const partialMethods = new Map<string, number>();
+
   const bySlice = new Map<string, {
     nights: number;
     amount: number;
@@ -81,8 +84,13 @@ export async function loadRefundContext(bookingId: string, hotelId: string, seat
   for (const t of rawPayments) {
     const discountPercent = t.discountPercentApplied ?? 0;
     const discountPerNight = t.discountPerNightApplied ?? 0;
+    if (t.paymentNights === 0) {
+      partialCash += t.amount;
+      partialMethods.set(t.paymentMethod, (partialMethods.get(t.paymentMethod) ?? 0) + t.amount);
+      continue;
+    }
     let nights = t.paymentNights ?? 0;
-    if (nights <= 0 && t.amount > 0) {
+    if (t.paymentNights == null && nights <= 0 && t.amount > 0) {
       const sampleNightly = Math.max(1, calcNightPaymentTotal(roomPrice, 1, discountPercent, discountPerNight));
       nights = Math.max(1, Math.round(t.amount / sampleNightly));
     }
@@ -130,6 +138,28 @@ export async function loadRefundContext(bookingId: string, hotelId: string, seat
   });
 
   const payments: AccommodationPaymentSlice[] = [...singles, ...grouped];
+  if (partialCash > 0) {
+    let method = "cash";
+    let best = 0;
+    for (const [m, sum] of Array.from(partialMethods.entries())) {
+      if (sum > best) {
+        method = m;
+        best = sum;
+      }
+    }
+    const tariff = Math.max(1, bookingNightlyRate(booking));
+    const covered = Math.floor(partialCash / tariff);
+    if (covered > 0) {
+      payments.push({
+        nights: covered,
+        amount: covered * tariff,
+        paymentMethod: method,
+        discountPercent: 0,
+        discountPerNight: 0,
+        discountRuleId: null,
+      });
+    }
+  }
 
   const bookingDto = {
     ...booking,

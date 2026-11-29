@@ -15,6 +15,7 @@ import {
   bookingNightlyRate,
   bookingStayNights,
   firstUnpaidNightDateKey,
+  nightPaymentCoverage,
   nightsFromFirstUnpaidToPaidThrough,
   paidThroughDateKey,
   prepaidNights,
@@ -55,6 +56,8 @@ export type BookingPaymentPayload = {
   operationDate?: string;
   /** Новые доплаты: ранний заезд / поздний выезд. `amount` — только оплата ночей. */
   extras?: StayExtraCode[];
+  /** false — взнос не закрывает ночь, долг остаётся по тарифу. */
+  countNightPaid?: boolean;
 };
 
 type PeriodMode = "nights" | "date";
@@ -99,8 +102,10 @@ export function BookingPaymentForm({
   const [error, setError] = useState("");
   const [amountDraft, setAmountDraft] = useState("");
   const [amountManual, setAmountManual] = useState(false);
+  const [countNightPaid, setCountNightPaid] = useState(true);
   /** Своя цена одной ночи. null — сумма следует за тарифом и скидкой. */
   const manualNightly = useRef<number | null>(null);
+  const countNightTouched = useRef(false);
 
   useEffect(() => {
     if (!useRules) {
@@ -109,6 +114,8 @@ export function BookingPaymentForm({
     }
     manualNightly.current = null;
     setAmountManual(false);
+    countNightTouched.current = false;
+    setCountNightPaid(true);
   }, [booking.id, booking.discountPercent, booking.discountPerNight, booking.paid, booking.amount, useRules]);
 
   const pct = Math.max(0, Math.min(100, Math.round(Number(discountPercent) || 0)));
@@ -141,6 +148,13 @@ export function BookingPaymentForm({
     () => ({ ...booking, paid: effectivePaid, amount: contractAmount }),
     [booking, effectivePaid, contractAmount]
   );
+
+  const openCoverage = useMemo(
+    () => nightPaymentCoverage(contractBooking, transactions),
+    [contractBooking, transactions]
+  );
+  const toppingUp =
+    openCoverage.hasPartial && openCoverage.openNightPaid > 0 && openCoverage.openNightDebt > 0;
 
   const contractNightly = bookingNightlyRate(contractBooking);
   const quoteNightly =
@@ -217,13 +231,17 @@ export function BookingPaymentForm({
           : calcPaymentWithRule(roomPrice, selectedNights, appliedRule)
         : selectedNights * paymentNightly;
 
+  const dueForSelection = toppingUp
+    ? openCoverage.openNightDebt + Math.max(0, selectedNights - 1) * openCoverage.tariff
+    : paymentAmount;
+
   useEffect(() => {
     if (manualNightly.current == null) {
-      setAmountDraft(selectedNights > 0 ? String(paymentAmount) : "0");
+      setAmountDraft(selectedNights > 0 ? String(dueForSelection) : "0");
       return;
     }
-    if (selectedNights > 0) setAmountDraft(String(manualNightly.current * selectedNights));
-  }, [paymentAmount, selectedNights, booking.id]);
+    if (!toppingUp && selectedNights > 0) setAmountDraft(String(manualNightly.current * selectedNights));
+  }, [dueForSelection, selectedNights, booking.id, toppingUp]);
 
   const nightsAmount = selectedNights <= 0 ? 0 : Math.max(0, Math.round(Number(amountDraft) || 0));
   const totalToPay = nightsAmount + extrasSum;
@@ -235,15 +253,46 @@ export function BookingPaymentForm({
     prepaidNights: prepaid,
     fallbackTariff: roomPrice,
   });
-  const nextContract = contractAfterNightPayment({
-    amount: contractAmount,
-    nights: selectedNights,
-    nightsAmount,
-    tariffPerNight: openTariff,
-    extrasAmount: extrasSum,
-  });
+  const quotedAmount = toppingUp ? dueForSelection : paymentAmount;
+  const priceIsCustom = amountManual && selectedNights > 0 && Math.abs(nightsAmount - quotedAmount) > 1;
+  const amountMatchesTariff = selectedNights > 0 && Math.abs(nightsAmount - paymentAmount) <= 1;
+
+  useEffect(() => {
+    if (toppingUp) {
+      setCountNightPaid(false);
+      return;
+    }
+    if (countNightTouched.current || selectedNights <= 0) return;
+    setCountNightPaid(amountMatchesTariff);
+  }, [toppingUp, amountMatchesTariff, selectedNights, booking.id]);
+
+  const closingNights = !toppingUp && selectedNights > 0 && countNightPaid;
+  const nextContract = closingNights
+    ? contractAfterNightPayment({
+        amount: contractAmount,
+        nights: selectedNights,
+        nightsAmount,
+        tariffPerNight: openTariff,
+        extrasAmount: extrasSum,
+      })
+    : contractAmount + extrasSum;
   const nextDue = Math.max(0, nextContract - (effectivePaid + totalToPay));
-  const priceIsCustom = amountManual && selectedNights > 0 && Math.abs(nightsAmount - paymentAmount) > 1;
+  const partialPreview = useMemo(() => {
+    if (closingNights || selectedNights <= 0 || nightsAmount <= 0) return null;
+    return nightPaymentCoverage(contractBooking, [
+      ...(transactions ?? []),
+      {
+        bookingId: booking.id,
+        type: "payment",
+        category: "accommodation",
+        paymentMethod: "cash",
+        amount: nightsAmount,
+        paymentNights: 0,
+        cancelledAt: null,
+        stayExtra: null,
+      },
+    ]);
+  }, [closingNights, selectedNights, nightsAmount, contractBooking, transactions, booking.id]);
 
   const contractDebt = Math.max(0, contractAmount + extrasSum - effectivePaid);
 
@@ -281,7 +330,8 @@ export function BookingPaymentForm({
     const ok = await onSubmit({
       amount: nightsAmount,
       nights: selectedNights,
-      paidThroughDate: selectedNights > 0 ? selectedPaidThrough : "",
+      paidThroughDate: closingNights ? selectedPaidThrough : "",
+      countNightPaid: toppingUp ? false : closingNights,
       extras: extrasSel.length ? extrasSel : undefined,
       paymentMethod: method,
       splits: isSplit ? paymentSel.parts : undefined,
@@ -299,15 +349,24 @@ export function BookingPaymentForm({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-[12px]">
-        <span>Тариф <b>{money(contractNightly)}</b></span>
-        <span>Оплачено <b className="text-success">{money(effectivePaid)}</b></span>
-        {prepaid > 0 && currentPaidThrough && (
-          <span>до {fmtDate(parseMskDate(currentPaidThrough))} 12:00</span>
+        <span>Тариф <b>{money(toppingUp ? openCoverage.tariff : contractNightly)}</b></span>
+        {toppingUp ? (
+          <span>
+            по ночи {money(openCoverage.openNightPaid)} из {money(openCoverage.tariff)}, осталось{" "}
+            <b className="text-destructive">{money(openCoverage.openNightDebt)}</b>
+          </span>
+        ) : (
+          <>
+            <span>Оплачено <b className="text-success">{money(effectivePaid)}</b></span>
+            {prepaid > 0 && currentPaidThrough && (
+              <span>до {fmtDate(parseMskDate(currentPaidThrough))} 12:00</span>
+            )}
+            <span>с {fmtDate(parseMskDate(firstUnpaidKey))}</span>
+            <span className={contractDebt > 0 ? "text-destructive font-semibold" : "text-success font-semibold"}>
+              к оплате {money(contractDebt)}
+            </span>
+          </>
         )}
-        <span>с {fmtDate(parseMskDate(firstUnpaidKey))}</span>
-        <span className={contractDebt > 0 ? "text-destructive font-semibold" : "text-success font-semibold"}>
-          к оплате {money(contractDebt)}
-        </span>
       </div>
 
       {STAY_EXTRA_CODES.some((code) => !hasStayExtra(booking, code)) && (
@@ -336,7 +395,9 @@ export function BookingPaymentForm({
           <div className="min-w-0">
             <label htmlFor="pay-amount" className="text-[11px] font-bold text-muted-foreground uppercase">Сумма за ночи</label>
             {selectedNights > 0 && (
-              <div className="text-[10px] text-muted-foreground">{selectedNights} ноч. · тариф {money(openTariff)}/сут</div>
+              <div className="text-[10px] text-muted-foreground">
+                {selectedNights} ноч. · тариф {money(toppingUp ? openCoverage.tariff : openTariff)}/сут
+              </div>
             )}
           </div>
           <input
@@ -350,13 +411,21 @@ export function BookingPaymentForm({
               const next = Math.round(Number(raw) || 0);
               manualNightly.current = selectedNights > 0 ? Math.round(next / selectedNights) : null;
               setAmountManual(true);
+              if (toppingUp && openCoverage.tariff > 0) {
+                const covered = Math.floor((openCoverage.openNightPaid + next) / openCoverage.tariff);
+                setPeriodMode("nights");
+                setNightsCount(String(Math.min(maxPayNights, Math.max(1, covered))));
+              }
             }}
             className="w-32 px-2 py-1.5 text-right text-[20px] font-black text-primary rounded-lg border border-primary/30 bg-background outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
         <div className="flex items-center justify-between gap-2 text-[11px] mt-1">
           <span className="text-muted-foreground">
-            {priceIsCustom ? "Своя цена · " : ""}после оплаты {money(nextDue)}
+            {closingNights && priceIsCustom ? "Своя цена · " : ""}
+            {!closingNights && partialPreview
+              ? partialPaymentHint(partialPreview.prepaidNights - prepaid, partialPreview)
+              : `после оплаты ${money(nextDue)}`}
             {extrasSum > 0 ? ` · сейчас ${money(totalToPay)}` : ""}
           </span>
           {priceIsCustom && (
@@ -366,7 +435,9 @@ export function BookingPaymentForm({
               onClick={() => {
                 manualNightly.current = null;
                 setAmountManual(false);
-                setAmountDraft(selectedNights > 0 ? String(paymentAmount) : "0");
+                countNightTouched.current = false;
+                setCountNightPaid(!toppingUp);
+                setAmountDraft(selectedNights > 0 ? String(dueForSelection) : "0");
               }}
             >
               По расчёту
@@ -374,6 +445,28 @@ export function BookingPaymentForm({
           )}
         </div>
       </div>
+
+      {!toppingUp && selectedNights > 0 && (
+        <label className="flex items-start gap-2.5 rounded-lg border border-border px-3 py-2 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 rounded border-border"
+            checked={countNightPaid}
+            onChange={(e) => {
+              countNightTouched.current = true;
+              setCountNightPaid(e.target.checked);
+            }}
+          />
+          <span className="min-w-0">
+            <span className="block text-[13px] font-semibold text-foreground">Считать ночь оплаченной</span>
+            <span className="block text-[11px] text-muted-foreground">
+              {countNightPaid
+                ? "Сумма становится ценой этих ночей. Если она меньше тарифа, долг по ним не останется."
+                : `Взнос в счёт тарифа ${money(openTariff)} за сутки. Ночь закроется, только когда сумма доберёт тариф.`}
+            </span>
+          </span>
+        </label>
+      )}
 
       {useRules && !isSplit && suggestedRule && !selectedRuleId && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2">
@@ -389,6 +482,8 @@ export function BookingPaymentForm({
               setSelectedRuleId(suggestedRule.id);
               manualNightly.current = null;
               setAmountManual(false);
+              countNightTouched.current = false;
+              setCountNightPaid(true);
             }}
             className="shrink-0 px-3 py-1.5 text-[12px] font-bold rounded-lg text-white"
             style={{ background: "hsl(var(--success))" }}
@@ -408,6 +503,7 @@ export function BookingPaymentForm({
               setSelectedRuleId("");
               manualNightly.current = null;
               setAmountManual(false);
+              countNightTouched.current = false;
             }}
             className="shrink-0 font-semibold text-muted-foreground hover:text-foreground"
           >
@@ -453,7 +549,14 @@ export function BookingPaymentForm({
           <span className="text-[11px] font-bold text-muted-foreground">Ночей</span>
           <button
             type="button"
-            onClick={() => setNightsCount(String(Math.max(nightsOptional ? 0 : 1, selectedNights - 1)))}
+            onClick={() => {
+              setPeriodMode("nights");
+              setNightsCount(String(Math.max(nightsOptional ? 0 : 1, selectedNights - 1)));
+              if (toppingUp) {
+                manualNightly.current = null;
+                setAmountManual(false);
+              }
+            }}
             className="w-8 h-8 rounded-lg border border-border font-bold"
           >
             −
@@ -466,12 +569,23 @@ export function BookingPaymentForm({
             onChange={(e) => {
               setPeriodMode("nights");
               setNightsCount(e.target.value);
+              if (toppingUp) {
+                manualNightly.current = null;
+                setAmountManual(false);
+              }
             }}
             className="w-16 px-2 py-1.5 text-center text-[15px] font-bold rounded-lg border border-border bg-muted outline-none"
           />
           <button
             type="button"
-            onClick={() => setNightsCount(String(Math.min(maxPayNights, selectedNights + 1)))}
+            onClick={() => {
+              setPeriodMode("nights");
+              setNightsCount(String(Math.min(maxPayNights, selectedNights + 1)));
+              if (toppingUp) {
+                manualNightly.current = null;
+                setAmountManual(false);
+              }
+            }}
             className="w-8 h-8 rounded-lg border border-border font-bold"
           >
             +
@@ -481,7 +595,11 @@ export function BookingPaymentForm({
             onClick={() => setPeriodMode(periodMode === "date" ? "nights" : "date")}
             className="text-[12px] font-semibold text-primary"
           >
-            {selectedNights > 0 ? `до ${fmtDate(parseMskDate(selectedPaidThrough))} 12:00` : "только доплата"}
+            {toppingUp && partialPreview && partialPreview.prepaidNights - prepaid <= 0
+              ? "ночь не закроется"
+              : selectedNights > 0
+                ? `до ${fmtDate(parseMskDate(selectedPaidThrough))} 12:00`
+                : "только доплата"}
           </button>
         </div>
       )}
@@ -560,4 +678,26 @@ export function BookingPaymentForm({
 
 function parseMskDate(key: string): Date {
   return new Date(`${key.slice(0, 10)}T12:00:00+03:00`);
+}
+
+function nightsLabel(n: number): string {
+  const n10 = n % 10;
+  const n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return "ночь";
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return "ночи";
+  return "ночей";
+}
+
+function partialPaymentHint(
+  nightsClosed: number,
+  preview: { openNightPaid: number; openNightDebt: number }
+): string {
+  if (nightsClosed <= 0) {
+    return `Ночь не закроется, долг останется ${money(preview.openNightDebt)}`;
+  }
+  const closed = `Закроется ${nightsClosed} ${nightsLabel(nightsClosed)}`;
+  if (preview.openNightPaid > 0) {
+    return `${closed}, на следующую останется ${money(preview.openNightDebt)}`;
+  }
+  return closed;
 }

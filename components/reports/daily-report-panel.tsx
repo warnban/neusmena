@@ -453,6 +453,11 @@ export function DailyReportPanel({
               </section>
 
               <section className="pt-3 border-t-2 border-primary/30">
+                <h4 className="text-[12px] font-bold text-muted-foreground uppercase mb-1">Остаток наличных с прошлого дня</h4>
+                <div className="text-[22px] font-black text-foreground">{money(report.cashOpening)}</div>
+              </section>
+
+              <section className="pt-3 border-t border-border">
                 <h4 className="text-[12px] font-bold text-muted-foreground uppercase mb-1">Итого денег в кассе</h4>
                 <div className="text-[26px] font-black text-primary">{money(report.cashClosing)}</div>
               </section>

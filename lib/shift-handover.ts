@@ -1,6 +1,7 @@
 import type { Bed, Booking, Room, Transaction } from "@/lib/types";
 import type { PaymentMethodDef } from "@/lib/payment-methods";
 import { buildDailyCloseReport, type DailyPmBreakdown } from "@/lib/daily-report";
+import type { OccupancyOrganizationStay } from "@/lib/occupancy-capacity";
 import { calcCashBalance } from "@/lib/finance";
 import { filterPaymentDueBookings, paymentDueInfo } from "@/lib/booking-payment-due";
 import { mskDateKey } from "@/lib/msk-time";
@@ -31,12 +32,15 @@ export function buildShiftHandover(
   paymentMethods: PaymentMethodDef[],
   hotelId: string,
   dateKey = mskDateKey(),
-  beds: Bed[] = []
+  beds: Bed[] = [],
+  organizationStays: OccupancyOrganizationStay[] = []
 ): ShiftHandoverData {
   const hotelTx = transactions.filter((t) => t.hotelId === hotelId);
   const hotelBookings = bookings.filter((b) => b.hotelId === hotelId);
   const hotelRooms = rooms.filter((r) => r.hotelId === hotelId);
   const hotelBeds = beds.filter((b) => b.hotelId === hotelId);
+
+  const hotelOrgs = organizationStays.filter((s) => s.hotelId === hotelId);
 
   const todayReport = buildDailyCloseReport(
     hotelTx,
@@ -45,7 +49,8 @@ export function buildShiftHandover(
     dateKey,
     paymentMethods,
     undefined,
-    hotelBeds
+    hotelBeds,
+    hotelOrgs
   );
 
   const unpaidGuests = filterPaymentDueBookings(hotelBookings, dateKey, hotelTx)

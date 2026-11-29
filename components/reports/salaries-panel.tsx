@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Award, Banknote, Calculator, FileText, Gift, MinusCircle, PlusCircle, Users,
 } from "lucide-react";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useApp } from "@/components/providers/app-data";
 import { money } from "@/lib/format";
 import { KPI_METRIC_LABELS } from "@/lib/kpi-bonus";
@@ -58,7 +59,7 @@ type PanelTab = "salary" | "bonus" | "receipts";
 
 export function SalariesPanel() {
   const { hotels, hotelId, pmConfig, staff, refresh } = useApp();
-  const [tab, setTab] = useState<PanelTab>("salary");
+  const [tab, setTab] = useSectionTab("pay", ["salary", "bonus", "receipts"], "salary");
   const [periodFrom, setPeriodFrom] = useState(() => {
     const key = mskDateKey();
     return `${key.slice(0, 8)}01`;

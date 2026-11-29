@@ -4,10 +4,14 @@ import { useMemo, useState } from "react";
 import { Check, CheckCheck, Printer } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
 import { TableSkeleton } from "@/components/ui/primitives";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useApp } from "@/components/providers/app-data";
-import { HK_DONE_VISIBLE_HOURS, formatHkDoneAge, isHkDoneVisible } from "@/lib/housekeeping";
+import { LinenPlaces } from "@/components/housekeeping/linen-places";
+import { formatDormPlaceLabel } from "@/lib/dorm";
+import type { LinenPlace, LinenStay, LinenTask } from "@/lib/linen-cycle";
 import type { HkTask, HkTaskCategory } from "@/lib/types";
 import { fmtDate } from "@/lib/format";
+import { mskDateKey } from "@/lib/msk-time";
 
 /** Короткие подписи строк: в правой колонке вместе плановые перестилы и переезды. */
 const ROW_LABEL: Record<HkTaskCategory, string> = {
@@ -58,21 +62,107 @@ function printTaskList(active: HkTask[], hotelName: string) {
 }
 
 export default function HousekeepingPage() {
-  const { hkTasks, hotelId, hotels, loading, refresh } = useApp();
+  const { hkTasks, hotelId, hotels, rooms, beds, bookings, organizations, organizationStays, loading, refresh } = useApp();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [view, setView] = useSectionTab("tab", ["today", "beds"], "today");
 
   const tasks = useMemo(
     () => (hotelId === "all" ? hkTasks : hkTasks.filter((t) => t.hotelId === hotelId)),
     [hkTasks, hotelId]
   );
   const active = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks]);
-  const recentlyDone = useMemo(
+  const linenPlaces = useMemo(() => {
+    const scopedRooms = hotelId === "all" ? rooms : rooms.filter((room) => room.hotelId === hotelId);
+    const list: LinenPlace[] = [];
+    for (const room of scopedRooms) {
+      if (room.kind === "dorm") {
+        for (const bed of beds.filter((item) => item.roomId === room.id)) {
+          list.push({ roomId: room.id, bedId: bed.id, label: formatDormPlaceLabel(room.number, bed.label) });
+        }
+      } else {
+        list.push({ roomId: room.id, bedId: null, label: room.number });
+      }
+    }
+    return list;
+  }, [rooms, beds, hotelId]);
+
+  const linenStays = useMemo(() => {
+    const orgName = new Map(organizations.map((org) => [org.id, org]));
+    const fromBookings: LinenStay[] = bookings
+      .filter((booking) => booking.status !== "cancelled" && (hotelId === "all" || booking.hotelId === hotelId))
+      .map((booking) => ({
+        id: booking.id,
+        identity: booking.guestId ? `guest:${booking.guestId}` : `booking:${booking.id}`,
+        name: booking.guestName,
+        roomId: booking.roomId,
+        bedId: booking.bedId ?? null,
+        checkIn: mskDateKey(new Date(booking.checkIn)),
+        checkOut: mskDateKey(new Date(booking.checkOut)),
+        occupied: booking.status === "checkedin",
+        skipWeekly: false,
+      }));
+    const fromOrgs: LinenStay[] = organizationStays
+      .filter((stay) => stay.status !== "cancelled" && (hotelId === "all" || stay.hotelId === hotelId))
+      .flatMap((stay) =>
+        (stay.rooms ?? [])
+          .filter((room) => room.status === "active" || room.status === "checked_out")
+          .map((room) => ({
+            id: room.id,
+            identity: `org:${stay.organizationId}`,
+            name: orgName.get(stay.organizationId)?.name ?? "Организация",
+            roomId: room.roomId,
+            bedId: room.bedId ?? null,
+            checkIn: mskDateKey(new Date(room.checkIn)),
+            checkOut: mskDateKey(new Date(room.checkOut)),
+            occupied: room.status === "active" && stay.status === "active",
+            skipWeekly: orgName.get(stay.organizationId)?.skipWeeklyCleaning ?? false,
+          }))
+      );
+    return [...fromBookings, ...fromOrgs];
+  }, [bookings, organizationStays, organizations, hotelId]);
+
+  const linenTasks = useMemo<LinenTask[]>(
     () =>
-      tasks.filter(
-        (t) => t.status === "done" && isHkDoneVisible(t.completedAt, t.updatedAt ?? t.createdAt ?? "")
-      ),
+      tasks.map((task) => ({
+        id: task.id,
+        roomId: task.roomId ?? null,
+        bedId: task.bedId ?? null,
+        bookingId: task.bookingId,
+        stayId: task.bookingId ?? task.organizationStayRoomId ?? null,
+        category: task.category ?? "checkout",
+        status: task.status,
+        resetsCycle: task.resetsCycle !== false,
+        dueOn: task.dueOn ? mskDateKey(new Date(task.dueOn)) : null,
+        completedOn: task.status === "done" ? mskDateKey(new Date(task.completedAt || task.createdAt || Date.now())) : null,
+        createdOn: task.createdAt ? mskDateKey(new Date(task.createdAt)) : mskDateKey(),
+      })),
     [tasks]
   );
+
+  async function createUnscheduled(place: LinenPlace, resetsCycle: boolean): Promise<string | null> {
+    const room = rooms.find((item) => item.id === place.roomId);
+    if (!room) return "Место не найдено";
+    setBusyId("create");
+    try {
+      const res = await fetch("/api/housekeeping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hotelId: room.hotelId,
+          roomId: place.roomId,
+          bedId: place.bedId,
+          resetsCycle,
+          type: resetsCycle ? "Внеплановый перестил" : "Перестил без сдвига срока",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return data.error || "Не удалось поставить перестил";
+      await refresh();
+      return null;
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   const showHotel = hotelId === "all" && hotels.length > 1;
   const hotelName = hotelId === "all" ? "Все отели" : hotels.find((h) => h.id === hotelId)?.name ?? "";
@@ -114,7 +204,23 @@ export default function HousekeepingPage() {
 
   return (
     <>
-      <TopBar title="Уборка номеров" subtitle="Список на смену белья">
+      <TopBar title="Уборка номеров" subtitle={view === "today" ? "Список на сегодня" : "Койки и даты перестила"}>
+        <div className="flex rounded-lg border border-border overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setView("today")}
+            className={`px-3 py-2 text-[12px] font-semibold ${view === "today" ? "bg-foreground text-background" : "text-muted-foreground"}`}
+          >
+            Сегодня
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("beds")}
+            className={`px-3 py-2 text-[12px] font-semibold ${view === "beds" ? "bg-foreground text-background" : "text-muted-foreground"}`}
+          >
+            Койки
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => printTaskList(active, hotelName)}
@@ -125,10 +231,19 @@ export default function HousekeepingPage() {
       </TopBar>
 
       <div className="flex-1 overflow-auto p-4 md:p-6 min-w-0">
+        {view === "beds" ? (
+          <LinenPlaces
+            places={linenPlaces}
+            stays={linenStays}
+            tasks={linenTasks}
+            history={tasks}
+            busy={busyId !== null}
+            onCreate={createUnscheduled}
+          />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {COLUMNS.map((col) => {
             const rows = active.filter((t) => col.categories.includes(categoryOf(t))).sort(byUrgencyThenRoom);
-            const done = recentlyDone.filter((t) => col.categories.includes(categoryOf(t)));
             return (
               <section key={col.key} className="min-w-0 rounded-xl border border-border bg-card overflow-hidden">
                 <div className="px-4 py-3 flex items-center justify-between border-b border-border bg-secondary/60">
@@ -195,28 +310,18 @@ export default function HousekeepingPage() {
                         </td>
                       </tr>
                     )}
-                    {done.map((t) => (
-                      <tr key={t.id} className="text-muted-foreground">
-                        <td className="px-4 py-2 line-through">№{t.roomNumber}</td>
-                        <td className="px-2 py-2">{ROW_LABEL[categoryOf(t)]}</td>
-                        <td className="px-2 py-2 text-[12px] hidden xl:table-cell" />
-                        <td className="px-4 py-2 text-right text-[11.5px]">
-                          <span className="inline-flex items-center gap-1">
-                            <Check size={12} /> {formatHkDoneAge(t.completedAt, t.updatedAt ?? t.createdAt ?? "")}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
                   </tbody>
                 </table>
               </section>
             );
           })}
         </div>
+        )}
 
         <p className="mt-4 text-[11px] text-muted-foreground">
-          Номер попадает в список при выезде, переселении и каждые 7 дней длительного проживания. После «Убрано» номер
-          снова доступен для заселения. Убранные номера видны серым {HK_DONE_VISIBLE_HOURS} ч.
+          Перестил ставится при выезде другого гостя, при переселении со старой койки и каждые 7 дней с последнего
+          перестила. Если гость уезжает раньше, следующий перестил — день выезда. Продление или новая бронь того же гостя
+          пересчитывает дату и снимает койку с сегодняшнего списка. После «Убрано» строка из списка пропадает.
         </p>
       </div>
     </>

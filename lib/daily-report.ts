@@ -2,7 +2,7 @@ import type { Bed, Booking, Guest, Room, Transaction } from "@/lib/types";
 import { formatDormPlaceLabel } from "@/lib/dorm";
 import type { PaymentMethodDef } from "@/lib/payment-methods";
 import { money, fmtDateRu } from "@/lib/format";
-import { liveOccupancySnapshot, sellableUnits } from "@/lib/occupancy-capacity";
+import { occupancyOnDate, sellableUnits, type OccupancyOrganizationStay } from "@/lib/occupancy-capacity";
 import {
   calcCashBalance,
   expenseAmount,
@@ -148,20 +148,10 @@ function countDayOccupancy(
   bookings: Booking[],
   rooms: Room[],
   beds: Bed[],
-  dateKey: string
+  dateKey: string,
+  organizationStays: OccupancyOrganizationStay[] = []
 ): { pct: number; occupied: number; capacity: number } {
-  // Сегодня — та же цифра, что на дашборде: фактический статус номеров и коек.
-  if (dateKey === mskDateKey()) {
-    const live = liveOccupancySnapshot(rooms, beds);
-    return { pct: live.pct, occupied: live.occupied, capacity: live.capacity };
-  }
-  const capacity = sellableUnits(rooms, beds);
-  const occupied = bookings.filter((b) => {
-    if (b.status !== "checkedin" && b.status !== "checkedout") return false;
-    return mskDateKey(b.checkIn) <= dateKey && mskDateKey(b.checkOut) > dateKey;
-  }).length;
-  const pct = capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
-  return { pct, occupied, capacity };
+  return occupancyOnDate(bookings, rooms, beds, dateKey, organizationStays);
 }
 
 function previousDateKey(dateKey: string): string {
@@ -177,7 +167,8 @@ export function buildDailyCloseReport(
   dateKey: string,
   paymentMethods: PaymentMethodDef[],
   shift?: { dayAdminName: string; nightAdminName: string },
-  beds: Bed[] = []
+  beds: Bed[] = [],
+  organizationStays: OccupancyOrganizationStay[] = []
 ): DailyReportData {
   const date = parseMskDateKey(dateKey);
   const dayTx = transactions.filter((t) => transactionOnReportMskDay(t, bookings, dateKey));
@@ -217,7 +208,7 @@ export function buildDailyCloseReport(
   const cashOpening = calcCashBalance(transactions, bookings, previousDateKey(dateKey));
   const cashClosing = calcCashBalance(transactions, bookings, dateKey);
 
-  const dayOccupancy = countDayOccupancy(bookings, rooms, beds, dateKey);
+  const dayOccupancy = countDayOccupancy(bookings, rooms, beds, dateKey, organizationStays);
 
   const soldNights = bookings.reduce((s, b) => {
     if (b.status === "cancelled") return s;
@@ -323,6 +314,7 @@ export function formatDailyReportText(
     | "cashClosing"
     | "byPayment"
   > & {
+    cashOpening?: number;
     encashmentTotal?: number;
     expenseOnlyTotal?: number;
     expenseLines?: DailyExpenseLine[];
@@ -367,7 +359,11 @@ export function formatDailyReportText(
     }
     lines.push(detail);
   }
-  lines.push("", `Итого денег в кассе: ${money(report.cashClosing)}`);
+  lines.push(
+    "",
+    `Остаток наличных с прошлого дня: ${money(report.cashOpening ?? 0)}`,
+    `Итого денег в кассе: ${money(report.cashClosing)}`
+  );
   if (report.debtors) {
     const total = report.debtors.reduce((s, d) => s + d.debt, 0);
     lines.push("", report.debtors.length ? `Должники (${money(total)}):` : "Должники: нет");

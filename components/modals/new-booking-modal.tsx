@@ -380,10 +380,21 @@ export function NewBookingModal({ onClose, onCreated }: Props) {
             )}
             {selectedGuest && (
               <>
-                <div className="mt-2 p-3 rounded-xl bg-muted/60 border border-border text-[12px]">
-                  <span className="font-bold text-foreground">{selectedGuest.name}</span>
-                  <span className="text-muted-foreground ml-2">из базы</span>
-                  {selectedGuest.isForeigner && <span className="ml-2 text-[#D97706] font-semibold">иностранец</span>}
+                <div className="mt-2 p-3 rounded-xl bg-muted/60 border border-border text-[12px] space-y-1">
+                  <div>
+                    <span className="font-bold text-foreground">{selectedGuest.name}</span>
+                    <span className="text-muted-foreground ml-2">из базы</span>
+                    {selectedGuest.isForeigner && <span className="ml-2 text-[#D97706] font-semibold">иностранец</span>}
+                  </div>
+                  {(selectedGuest.docNumber.trim() || (selectedGuest.documents ?? []).some((d) => d.type === "passport")) && (
+                    <p className="text-success font-semibold">
+                      {`Паспорт уже в базе${
+                        [selectedGuest.docSeries, selectedGuest.docNumber].filter(Boolean).join(" ")
+                          ? `: ${[selectedGuest.docSeries, selectedGuest.docNumber].filter(Boolean).join(" ")}`
+                          : ""
+                      }`}
+                    </p>
+                  )}
                 </div>
                 <GuestFlagWarning guest={selectedGuest} className="mt-2" />
               </>

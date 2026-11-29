@@ -152,6 +152,8 @@ export async function POST(
           priority: "high",
           status: "pending",
           time,
+          dueOn: checkoutDate,
+          resetsCycle: true,
           est: "60 мин",
         },
       });

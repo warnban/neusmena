@@ -12,6 +12,7 @@ import { useApp } from "@/components/providers/app-data";
 import { MigRegModal } from "@/components/modals/mig-reg-modal";
 import { TaskFormModal } from "@/components/tasks/task-form-modal";
 import { TaskDetailModal } from "@/components/tasks/task-detail-modal";
+import { useSectionTab } from "@/components/shell/use-section-tab";
 import { useOpsTasks } from "@/components/tasks/use-ops-tasks";
 import { effectiveMigStatus } from "@/lib/guest-form";
 import { fmtMskDateTime, mskDateKey } from "@/lib/msk-time";
@@ -79,7 +80,7 @@ function ruDateToKey(ru: string): string {
 export default function TasksPage() {
   const { bookings, guests, hotelId, loading, staff, currentUser, canWriteHotelOps, refreshSilent } = useApp();
   const router = useRouter();
-  const [view, setView] = useState<View>("active");
+  const [view, setView] = useSectionTab("tab", ["active", "mine", "overdue", "done"], "active");
   const [kindFilter, setKindFilter] = useState<"all" | Kind>("all");
   const [staffFilter, setStaffFilter] = useState("");
 

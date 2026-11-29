@@ -1,6 +1,8 @@
 import type { Booking, Transaction } from "@/lib/types";
 import {
   expenseAmount,
+  isOtaPayment,
+  isTransactionCancelled,
   revenueAmount,
   transactionInReportMonth,
 } from "@/lib/finance";
@@ -42,15 +44,22 @@ export type MonthComparisonResult = {
   rows: ComparisonRow[];
 };
 
+function inComparisonMonth(t: Transaction, key: MonthKey): boolean {
+  const dateKey = mskDateKey(t.date);
+  return dateKey.slice(0, 7) === `${key.year}-${String(key.month + 1).padStart(2, "0")}`;
+}
+
 function monthTransactions(
   transactions: Transaction[],
   bookings: Booking[],
   key: MonthKey,
   pmSet: Set<string>
 ): Transaction[] {
-  return transactions.filter(
-    (t) => pmSet.has(t.paymentMethod) && transactionInReportMonth(t, bookings, key.year, key.month)
-  );
+  return transactions.filter((t) => {
+    if (!pmSet.has(t.paymentMethod) || isTransactionCancelled(t)) return false;
+    if (isOtaPayment(t)) return inComparisonMonth(t, key);
+    return transactionInReportMonth(t, bookings, key.year, key.month);
+  });
 }
 
 function sumByCategory(txs: Transaction[], amount: (t: Transaction) => number): Record<string, number> {

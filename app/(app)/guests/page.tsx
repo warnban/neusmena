@@ -3,9 +3,10 @@
 import { useMemo, useState, useEffect } from "react";
 import {
   Search, Users, FileText, Shield, Star, Paperclip, Upload,
-  FileImage, Eye, X, Edit2, AlertOctagon, PanelRightClose, Home, CreditCard, Printer, Trash2,
+  FileImage, Eye, X, Edit2, AlertOctagon, Home, CreditCard, Printer, Trash2,
 } from "lucide-react";
 import { TopBar } from "@/components/shell/topbar";
+import { BackRow } from "@/components/shell/back-row";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { VipMark, AttributeTag, StatusPill } from "@/components/ui/status";
 import { GuestFlagBadges, GuestFlagWarning } from "@/components/guests/guest-flags";
@@ -363,15 +364,8 @@ export default function GuestsPage() {
 
         {selected && (
           <div className="flex-1 flex flex-col overflow-hidden min-h-0 md:overflow-y-auto bg-muted/30 custom-scrollbar">
-            <div className="md:hidden flex items-center gap-2 px-4 py-2.5 border-b border-border bg-card flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                className="flex items-center gap-1.5 text-[13px] font-bold text-primary"
-              >
-                <PanelRightClose size={16} className="rotate-180" />
-                К списку
-              </button>
+            <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border bg-card flex-shrink-0">
+              <BackRow onClick={() => setSelected(null)} label="К списку" />
             </div>
             <div className="flex-1 overflow-y-auto p-4 md:p-5 space-y-4 custom-scrollbar">
             <div className="bg-card rounded-lg p-4 border border-border space-y-4">
@@ -405,7 +399,6 @@ export default function GuestsPage() {
                     )}
                   </div>
                 </div>
-                <button onClick={() => setSelected(null)} className="hidden md:flex p-2 rounded-md text-muted-foreground border border-border hover:bg-muted flex-shrink-0" title="Свернуть анкету"><PanelRightClose size={16} /></button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button onClick={() => setEditGuest(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold rounded-md text-foreground border border-border hover:bg-muted transition-colors"><Edit2 size={12} /> Редактировать</button>

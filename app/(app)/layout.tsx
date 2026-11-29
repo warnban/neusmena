@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { AppDataProvider, useApp } from "@/components/providers/app-data";
 import { HamsterModeProvider } from "@/components/providers/hamster-mode";
 import { AppShell } from "@/components/shell/app-shell";
+import { NavHistoryProvider } from "@/components/shell/nav-history";
 
 function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const { canWriteHotelOps, hotels, hotelId } = useApp();
@@ -14,7 +15,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
   return (
     <HamsterModeProvider canUse={canWriteHotelOps && hotelAiEnabled}>
-      <AppShell>{children}</AppShell>
+      <NavHistoryProvider>
+        <AppShell>{children}</AppShell>
+      </NavHistoryProvider>
     </HamsterModeProvider>
   );
 }

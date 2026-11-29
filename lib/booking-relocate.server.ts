@@ -7,7 +7,7 @@ import { assertPlaceFreeInTx, hasBookingDateOverlap, PlaceTakenError } from "@/l
 import { guestGenderMatchesDorm, setBedStatus } from "@/lib/dorm.server";
 import { HK_CATEGORY_TYPES, hkTimeNow, formatHkPlaceLabel } from "@/lib/housekeeping";
 import { relocationPricing } from "@/lib/booking-relocation";
-import { mskDateKey } from "@/lib/msk-time";
+import { mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 
 const UPCOMING_STATUSES = new Set(["new", "confirmed"]);
 
@@ -157,6 +157,8 @@ export async function relocateBooking(
           status: "pending",
           time: hkTimeNow(),
           est: "60 мин",
+          dueOn: parseMskDateKey(todayKey),
+          resetsCycle: true,
         },
       });
     }

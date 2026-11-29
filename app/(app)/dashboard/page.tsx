@@ -26,7 +26,7 @@ import { isAwaitingCheckIn } from "@/lib/booking-arrivals";
 import { guestStayPlace } from "@/lib/dorm";
 import { useApp } from "@/components/providers/app-data";
 import { money, fmtDate, inits } from "@/lib/format";
-import { liveOccupancySnapshot } from "@/lib/occupancy-capacity";
+import { occupancyOnDate } from "@/lib/occupancy-capacity";
 import type { Booking } from "@/lib/types";
 
 const STAY_REMINDER_LABEL: Record<StayReminderKind, string> = {
@@ -127,7 +127,7 @@ function GuestRow({
 
 export default function DashboardPage() {
   const {
-    bookings, rooms, beds, hotels, hotelId, transactions, loading, refresh,
+    bookings, rooms, beds, hotels, hotelId, transactions, organizationStays, loading, refresh,
     pmConfig, transactionCategories, canManageSettings, canWriteHotelOps,
   } = useApp();
   const [showNewBooking, setShowNewBooking] = useState(false);
@@ -227,7 +227,9 @@ export default function DashboardPage() {
               {hotels.map((h) => {
                 const hR = rooms.filter((r) => r.hotelId === h.id);
                 const hBeds = beds.filter((b) => b.hotelId === h.id);
-                const hOcc = liveOccupancySnapshot(hR, hBeds);
+                const hBookings = bookings.filter((b) => b.hotelId === h.id);
+                const hOrgs = organizationStays.filter((s) => s.hotelId === h.id);
+                const hOcc = occupancyOnDate(hBookings, hR, hBeds, TODAY, hOrgs);
                 return (
                   <div key={h.id} className="bg-card rounded-lg p-4 border border-border">
                     <div className="flex items-center gap-2.5 mb-3">
@@ -375,13 +377,15 @@ export default function DashboardPage() {
                 const place = guestStayPlace(room?.number, b.bedId ? beds.find((bd) => bd.id === b.bedId)?.label : null);
                 const kindLabels = kinds.map((k) => STAY_REMINDER_LABEL[k]).join(" · ");
                 const soon = kinds.includes("paymentSoon") ? paymentSoonInfo(b, mskDateKey(), scopedTxns) : null;
+                const dueNow = paymentDueInfo(b, mskDateKey(), scopedTxns);
                 const subline = [
                   kindLabels,
+                  dueNow.debt > 0 ? `долг ${money(dueNow.debt)}` : "",
                   soon?.paidThroughKey
                     ? `до ${fmtDate(parseMskDateKey(soon.paidThroughKey))} 12:00`
                     : "",
                 ].filter(Boolean).join(" · ");
-                const payFirst = kinds.includes("paymentSoon");
+                const payFirst = kinds.includes("paymentSoon") || dueNow.debt > 0;
                 return (
                   <GuestRow
                     key={b.id}

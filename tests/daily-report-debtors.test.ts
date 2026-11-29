@@ -64,6 +64,7 @@ describe("debtorsForDay", () => {
       {}
     );
     expect(text).toContain(`Должники (${money(1000)}):\n203/2 — Петров Пётр: ${money(1000)} (1 сут.)`);
+    expect(text).toContain("Остаток наличных с прошлого дня:");
   });
 
   it("пишет «нет», когда должников нет", () => {

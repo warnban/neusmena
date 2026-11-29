@@ -1,5 +1,5 @@
 import type { Bed, Booking, Room } from "@/lib/types";
-import { calcOccupancyPctByDateKey } from "@/lib/occupancy-capacity";
+import { occupancyOnDate, type OccupancyOrganizationStay } from "@/lib/occupancy-capacity";
 import { mskDateKey, parseMskDateKey } from "@/lib/msk-time";
 
 export function buildOccupancyMap(
@@ -7,13 +7,14 @@ export function buildOccupancyMap(
   rooms: Room[],
   dateKeys: string[],
   dailyReportOccupancy: Record<string, number> = {},
-  beds: Bed[] = []
+  beds: Bed[] = [],
+  organizationStays: OccupancyOrganizationStay[] = []
 ): Record<string, number> {
   const out: Record<string, number> = {};
   for (const key of dateKeys) {
     out[key] =
       dailyReportOccupancy[key] ??
-      calcOccupancyPctByDateKey(bookings, rooms, beds, key);
+      occupancyOnDate(bookings, rooms, beds, key, organizationStays).pct;
   }
   return out;
 }
