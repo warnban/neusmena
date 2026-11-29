@@ -44,14 +44,56 @@ function stayEndKey(checkIn: Date | string, checkOut: Date | string, actualOut?:
 export type OccupancyOrganizationStay = {
   status: string;
   hotelId: string;
+  /** Конец договора. Продление проживания раньше не сдвигало даты комнат. */
+  checkOut?: Date | string;
   rooms: {
     roomId: string;
     bedId?: string | null;
+    status?: string;
     checkIn: Date | string;
     checkOut: Date | string;
     checkedOutAt?: Date | string | null;
   }[];
 };
+
+function orgRoomStillIn(roomStay: OccupancyOrganizationStay["rooms"][number]): boolean {
+  if (roomStay.checkedOutAt) return false;
+  if (roomStay.status && roomStay.status !== "active") return false;
+  return true;
+}
+
+/**
+ * Активная комната, у которой свой выезд уже прошёл, а договор ещё идёт,
+ * занимает место до выезда проживания. Так бывает после «Продлить»:
+ * дата проживания сдвигается, а строки комнат остаются со старым выездом.
+ * Будущий выезд комнаты короче договора не трогаем — его поставили отдельно.
+ */
+function plannedOrgCheckOut(
+  stay: OccupancyOrganizationStay,
+  roomStay: OccupancyOrganizationStay["rooms"][number],
+  today: string
+): Date | string {
+  if (stay.status !== "active" || !stay.checkOut || !orgRoomStillIn(roomStay)) return roomStay.checkOut;
+  const roomOut = mskDateKey(asDate(roomStay.checkOut));
+  const stayOut = mskDateKey(asDate(stay.checkOut));
+  if (roomOut < stayOut && roomOut < today) return stay.checkOut;
+  return roomStay.checkOut;
+}
+
+/** Новая дата выезда комнаты, когда двигают выезд всего проживания. null — комнату не трогать. */
+export function nextOrganizationRoomCheckOut(
+  previousStayCheckOut: Date | string,
+  nextStayCheckOut: Date | string,
+  room: { status?: string; checkOut: Date | string; checkedOutAt?: Date | string | null }
+): Date | string | null {
+  if (!orgRoomStillIn(room)) return null;
+  const prev = mskDateKey(asDate(previousStayCheckOut));
+  const next = mskDateKey(asDate(nextStayCheckOut));
+  const roomOut = mskDateKey(asDate(room.checkOut));
+  if (next > prev && roomOut === prev) return nextStayCheckOut;
+  if (next < prev && roomOut > next) return nextStayCheckOut;
+  return null;
+}
 
 function unitsForOrgPlace(roomStay: OccupancyOrganizationStay["rooms"][number], rooms: Room[], beds: Bed[]): number {
   if (roomStay.bedId) return 1;
@@ -68,7 +110,8 @@ export function occupancySpans(
   bookings: Booking[],
   organizationStays: OccupancyOrganizationStay[] = [],
   rooms: Room[] = [],
-  beds: Bed[] = []
+  beds: Bed[] = [],
+  today = mskDateKey()
 ): OccupancySpan[] {
   const spans: OccupancySpan[] = [];
   for (const booking of bookings) {
@@ -85,7 +128,8 @@ export function occupancySpans(
     if (stay.status === "cancelled") continue;
     for (const roomStay of stay.rooms) {
       const checkIn = mskDateKey(asDate(roomStay.checkIn));
-      const checkOut = stayEndKey(roomStay.checkIn, roomStay.checkOut, roomStay.checkedOutAt);
+      const plannedOut = plannedOrgCheckOut(stay, roomStay, today);
+      const checkOut = stayEndKey(roomStay.checkIn, plannedOut, roomStay.checkedOutAt);
       if (checkOut <= checkIn) continue;
       spans.push({ checkIn, checkOut, units: unitsForOrgPlace(roomStay, rooms, beds) });
     }
@@ -108,11 +152,16 @@ export function occupancyOnDate(
   rooms: Room[],
   beds: Bed[],
   date: Date | string,
-  organizationStays: OccupancyOrganizationStay[] = []
+  organizationStays: OccupancyOrganizationStay[] = [],
+  today = mskDateKey()
 ): { occupied: number; capacity: number; pct: number } {
   const key = typeof date === "string" ? date : mskDateKey(date);
   const capacity = sellableUnits(rooms, beds);
-  const occupied = countOccupiedNights(occupancySpans(bookings, organizationStays, rooms, beds), key, mskAddDays(key, 1));
+  const occupied = countOccupiedNights(
+    occupancySpans(bookings, organizationStays, rooms, beds, today),
+    key,
+    mskAddDays(key, 1)
+  );
   const pct = capacity > 0 ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
   return { occupied, capacity, pct };
 }

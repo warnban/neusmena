@@ -54,7 +54,7 @@ export const GUEST_MANUAL_PRINT_FORM_IDS: GuestFormId[] = (
 ).filter((id) => id !== STAY_AMENDMENT_FORM_ID);
 
 /** Бланки для печати при заселении; остальные печатаются из карточки гостя. */
-export const CHECK_IN_PRINT_FORM_IDS: GuestFormId[] = ["hotel-rules"];
+export const CHECK_IN_PRINT_FORM_IDS: GuestFormId[] = ["hotel-rules", "pd-consent"];
 
 export function buildGuestFormsPrintUrl(params: {
   guestId: string;

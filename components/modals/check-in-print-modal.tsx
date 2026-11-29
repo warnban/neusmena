@@ -120,7 +120,7 @@ export function CheckInPrintModal({
           <div className="flex items-center gap-2 min-w-0">
             <FileText size={16} className="text-primary flex-shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-[14px] font-bold truncate">Правила проживания</h2>
+              <h2 className="text-[14px] font-bold truncate">Документы для подписи</h2>
               <p className="text-[11px] text-muted-foreground truncate">{guestName}</p>
             </div>
           </div>
@@ -131,7 +131,7 @@ export function CheckInPrintModal({
 
         <div className="p-5 overflow-y-auto custom-scrollbar flex-1 min-h-0 space-y-4">
           <p className="text-[12px] text-muted-foreground">
-            Распечатайте правила проживания для подписания гостем, затем перейдите к оплате.
+            Распечатайте правила проживания и согласие на обработку персональных данных для подписания гостем, затем перейдите к оплате.
             Остальные бланки можно напечатать из карточки гостя.
           </p>
 

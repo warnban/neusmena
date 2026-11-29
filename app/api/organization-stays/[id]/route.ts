@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { assertHotelWrite } from "@/lib/permissions";
 import { apiErrorMessage } from "@/lib/api-error";
 import { parseStayDate, recalcOrganizationStayAmount } from "@/lib/organization-stay";
+import { nextOrganizationRoomCheckOut } from "@/lib/occupancy-capacity";
 import {
   releaseOrganizationPlace,
   syncOrganizationDormRooms,
@@ -74,15 +75,31 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ ok: true, stay: full });
     }
 
-    const updated = await prisma.organizationStay.update({
-      where: { id: stay.id },
-      data: {
-        checkIn,
-        checkOut,
-        ...(body.notes !== undefined ? { notes: String(body.notes).trim() } : {}),
-        ...(body.status === "cancelled" ? { status: "cancelled" } : {}),
-      },
-      include: { rooms: true },
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.organizationStay.update({
+        where: { id: stay.id },
+        data: {
+          checkIn,
+          checkOut,
+          ...(body.notes !== undefined ? { notes: String(body.notes).trim() } : {}),
+          ...(body.status === "cancelled" ? { status: "cancelled" } : {}),
+        },
+        include: { rooms: true },
+      });
+
+      const activeRooms = await tx.organizationStayRoom.findMany({
+        where: { organizationStayId: stay.id, status: "active" },
+      });
+      for (const sr of activeRooms) {
+        const nextOut = nextOrganizationRoomCheckOut(stay.checkOut, checkOut, sr);
+        if (!nextOut) continue;
+        await tx.organizationStayRoom.update({
+          where: { id: sr.id },
+          data: { checkOut },
+        });
+      }
+
+      return row;
     });
 
     await recalcOrganizationStayAmount(stay.id);
